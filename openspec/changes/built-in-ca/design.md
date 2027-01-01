@@ -24,7 +24,7 @@ Measured with a throwaway Go 1.27.5 program and OpenSSL 3.6.3 on the owner's Mac
 
 ## Goals / Non-Goals
 
-**Goals:** an authority that #8 and #10 can build on; no state in which an interrupted command loses a key or leaves half an authority.
+**Goals:** an authority that #8 and #10 can build on; no state in which an interrupted command loses a key or leaves half an authority, apart from the power-cut limits under Risks.
 **Non-Goals:** as in `proposal.md`.
 
 ## Decisions
@@ -33,7 +33,21 @@ Measured with a throwaway Go 1.27.5 program and OpenSSL 3.6.3 on the owner's Mac
 
 Layout, in `-dir` (default `.semtak/ca`), directory 0700 and files 0600: `root.pem` and `issuing.pem` (certificate and key), `server.pem` (key, certificate, issuing certificate), `ca.crt` (root and issuing certificates, no key). One file per key pair means a replacement is one atomic rename, never a key beside another key's certificate.
 
-`init` builds the files in a temporary sibling directory, syncs them, renames it into place and syncs the parent directory. The rename is also the overwrite check: it fails on any existing directory, so two runs cannot both succeed.
+`init` builds the files in a temporary sibling directory, syncs them, renames it into place and syncs the parent directory. The rename is also the overwrite check: it fails on any existing directory, so two runs cannot both succeed. If `init` fails before publication it leaves no new authority at the requested path. If the rename succeeds but syncing the parent fails, leave the complete authority in place, exit non-zero and tell the operator the path was created but persistence is unconfirmed. Do not delete or replace it.
+
+Every step that can fail, and what is left. Each failure exits non-zero.
+
+| Command | Fails at | Left behind |
+| --- | --- | --- |
+| `init` | existing directory | that directory, unchanged |
+| `init` | any step up to and including the rename | no new authority at the path |
+| `init` | parent sync, after the rename | the complete authority; the message says persistence is unconfirmed, and a retry is refused and changes nothing |
+| `export-root` | no `root.pem`, in-tree destination, or existing target | everything unchanged, nothing written |
+| `export-root` | create, write, sync, close, readback or parent sync | `root.pem`; the message names the destination, which may hold a partial or complete copy |
+| `export-root` | removing `root.pem` | two complete copies; the message names both |
+| `ca server` | refused `-host`, ended issuer, or any step up to and including the rename | the old `server.pem` |
+
+`ca server` writes and syncs a temporary file beside `server.pem`, and the rename is its last step that can fail.
 
 - **A (recommended): `export-root -out <file>` moves `root.pem`.** Require a new destination outside the authority directory, checking the resolved parent including aliases and descendants. Refuse an in-tree destination before writing. Create the private copy exclusively, sync and close it, verify its bytes and sync its parent directory before removing `root.pem`. On any earlier failure retain `root.pem`. The check resolves symlinks in the parent, then compares it and each directory above it with the authority directory by file identity, not by path text, so a case-insensitive disk is covered too. An interrupted export retains at least one complete copy; a partial destination is possible. Cost: about 45 lines. The operator still chooses offline media: a path elsewhere on the same disk is accepted. The copy is plain PEM; on a FAT-formatted stick its owner-only mode has no effect.
 - **B: `init` requires a path for the root and never stores it on the box.** Stronger, since the key never touches the box's card. But setup then needs the stick present, and the issue describes an export step.
@@ -75,6 +89,7 @@ Owner's choice: **B**, in the words "ten years is fine" (coordinator conversatio
 
 ## Risks / Trade-offs
 
+- A power cut just after a command reports success is covered for the exported copy and for `init`'s directory in its parent, but three things are not separately synced: a parent directory `init` had to create, the removal of `root.pem`, and the rename in `ca server`. The results are a missing authority, a root key still on the box, or the old server certificate. The help says to check the folder after an export.
 - A wrong clock on the box at `init` gives wrong dates. The output prints them; the command cannot tell.
 - A removed `root.pem` may be recoverable from flash storage. The help says so, and that `init` can run on another computer.
 - Use the existing certificate serial to distinguish authorities with the same display name: names are fixed, and `init` prints both serials. This is for people. Software does not select by serial: each certificate carries its issuer's key identifier, which Go writes by default, and the measured verifiers handled the shared name. How iTAK, WinTAK and ATAK's own library handle it is not checked; #13 can.

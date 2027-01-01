@@ -4,7 +4,7 @@
 
 ### Requirement: Authority creation
 
-`semtak ca init` SHALL create a root authority, an issuing authority signed by it, and a server certificate signed by the issuing authority, in a directory only its owner can enter, with key files only their owner can read. It SHALL refuse when the directory already exists, changing nothing. A run that fails SHALL leave no authority at that path.
+`semtak ca init` SHALL create a root authority, an issuing authority signed by it, and a server certificate signed by the issuing authority, in a directory only its owner can enter, with key files only their owner can read. It SHALL refuse when the directory already exists, changing nothing.
 
 #### Scenario: New authority
 
@@ -17,6 +17,22 @@
 - **GIVEN** an authority directory
 - **WHEN** `semtak ca init` runs on it again
 - **THEN** it exits non-zero naming the directory, and every file in it is unchanged
+
+### Requirement: Failed authority creation
+
+If `semtak ca init` fails before publication it SHALL leave no new authority at the requested path. If the rename that publishes it succeeds but syncing the parent directory fails, it SHALL leave the complete authority in place, exit non-zero and tell the operator the path was created but persistence is unconfirmed. It SHALL NOT delete or replace that authority.
+
+#### Scenario: Failure before publication
+
+- **GIVEN** no authority directory and a step before the rename that fails
+- **WHEN** `semtak ca init` runs
+- **THEN** it exits non-zero and nothing exists at the requested path
+
+#### Scenario: Parent sync fails after the rename
+
+- **GIVEN** a parent directory that fails to sync
+- **WHEN** `semtak ca init` runs, and then runs again
+- **THEN** the first run exits non-zero saying the path was created but persistence is unconfirmed, the chain there is complete, and the second run is refused with every file unchanged
 
 ### Requirement: Certificate profile
 
@@ -98,6 +114,18 @@ The help of `semtak ca init` SHALL state the key type, key size and lifetimes, g
 - **WHEN** the root is exported to it
 - **THEN** the command exits non-zero and the root key stays in the authority directory
 
+#### Scenario: Root key cannot be removed
+
+- **GIVEN** a verified and synced copy, and a root key file whose removal fails
+- **WHEN** the export reaches the removal
+- **THEN** the command exits non-zero naming both copies, and both are complete
+
+#### Scenario: Root already exported
+
+- **GIVEN** an authority whose root has been exported
+- **WHEN** the root is exported again
+- **THEN** the command exits non-zero and writes nothing
+
 #### Scenario: Target exists
 
 - **GIVEN** a file at the export path
@@ -106,7 +134,7 @@ The help of `semtak ca init` SHALL state the key type, key size and lifetimes, g
 
 ### Requirement: Server certificate names
 
-The server certificate SHALL carry each name and address given with `-host`, plus `localhost`, `127.0.0.1` and `::1`, as subject alternative names. `semtak ca server` SHALL replace the server key and certificate with new ones for the names given, in one step, without the root key. A value that is not a host name or an IP address SHALL be refused.
+The server certificate SHALL carry each name and address given with `-host`, plus `localhost`, `127.0.0.1` and `::1`, as subject alternative names. `semtak ca server` SHALL replace the server key and certificate with new ones for the names given, in one step, without the root key; when it fails, the old ones SHALL stay. A value that is not a host name or an IP address SHALL be refused.
 
 #### Scenario: Box changes address
 
@@ -119,6 +147,12 @@ The server certificate SHALL carry each name and address given with `-host`, plu
 - **GIVEN** an authority whose server certificate has ended and whose issuing authority has not
 - **WHEN** `semtak ca server` runs
 - **THEN** the new server certificate verifies against the unchanged authority certificates
+
+#### Scenario: Replacement fails
+
+- **GIVEN** an authority and a step up to or including the rename that fails
+- **WHEN** `semtak ca server` runs
+- **THEN** it exits non-zero and the old server key and certificate are unchanged
 
 #### Scenario: Address with a port
 
