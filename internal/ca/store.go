@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -181,6 +182,20 @@ func resolveDir(path string) (string, error) {
 		path = wd + "/" + path // not Join, which cleans
 	}
 	return filepath.EvalSymlinks(path)
+}
+
+var plainPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
+
+// commandLine returns a semtak command for the authority in dir, for a user to
+// paste into a shell in any directory, perhaps much later.
+func commandLine(dir, command string) string {
+	if resolved, err := resolveDir(dir); err == nil {
+		dir = resolved
+	}
+	if !plainPath.MatchString(dir) {
+		dir = "'" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
+	}
+	return "semtak " + command + " -dir " + dir
 }
 
 // resolveNew is resolveDir for a path whose last element need not exist. A path

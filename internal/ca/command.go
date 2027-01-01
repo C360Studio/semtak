@@ -108,7 +108,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "server":
 		var cert *x509.Certificate
 		if cert, err = replaceServer(*dir, hosts, time.Now()); err == nil {
-			printServer(stdout, cert)
+			printServer(stdout, *dir, cert)
 		}
 	}
 	if err != nil {
@@ -127,16 +127,16 @@ func runInit(stdout io.Writer, dir string, hosts []string) error {
 	for _, cert := range certs[:2] {
 		fmt.Fprintf(stdout, "%-18s ends %s, serial %x\n", cert.Subject.CommonName, date(cert.NotAfter), cert.SerialNumber)
 	}
-	printServer(stdout, certs[2])
-	fmt.Fprintf(stdout, "\nThe root key is still on this machine. Move it off with:\n  semtak ca export-root -dir %s -out <file on removable storage>\n", dir)
+	printServer(stdout, dir, certs[2])
+	fmt.Fprintf(stdout, "\nThe root key is still on this machine. Move it off with:\n  %s\n", commandLine(dir, "ca export-root -out <file on removable storage>"))
 	return nil
 }
 
-func printServer(w io.Writer, cert *x509.Certificate) {
+func printServer(w io.Writer, dir string, cert *x509.Certificate) {
 	names := cert.DNSNames
 	for _, ip := range cert.IPAddresses {
 		names = append(names, ip.String())
 	}
 	fmt.Fprintf(w, "%-18s ends %s, for %s\n", cert.Subject.CommonName, date(cert.NotAfter), strings.Join(names, ", "))
-	fmt.Fprintln(w, "Run 'semtak ca server' before the server certificate ends, or clients stop connecting.")
+	fmt.Fprintf(w, "Before the server certificate ends, or clients stop connecting, run this with every address:\n  %s\n", commandLine(dir, "ca server -host <address>"))
 }

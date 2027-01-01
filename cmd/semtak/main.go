@@ -24,6 +24,7 @@ const usage = `usage: semtak <command> [flags]
   validate   check a configuration without starting anything
   ca         create and manage the certificate authority
   user       issue, list and cancel client certificates
+  package    write a file that brings ATAK, iTAK or WinTAK on
   version    print the version
 
 'semtak <command> -h' lists a command's flags.`
@@ -44,6 +45,9 @@ func run(args []string) int {
 	}
 	if args[0] == "user" {
 		return ca.UserMain(args[1:], os.Stdout, os.Stderr)
+	}
+	if args[0] == "package" {
+		return ca.PackageMain(args[1:], os.Stdout, os.Stderr)
 	}
 	flags := flag.NewFlagSet("semtak "+args[0], flag.ContinueOnError)
 	var opts host.Options

@@ -140,7 +140,7 @@ func issueClient(dir, name string, renew, asPEM bool, now time.Time) (string, *x
 		path = to
 	}
 	if err := rename(from, to); errors.Is(err, fs.ErrExist) {
-		return "", nil, fmt.Errorf("a user %q already exists, perhaps with other capitals; nothing was changed. 'semtak user renew' gives an existing user a new certificate", name)
+		return "", nil, fmt.Errorf("a user %q already exists, perhaps with other capitals; nothing was changed. To give an existing user a new certificate, type the name as 'semtak user list' shows it:\n  %s", name, commandLine(dir, "user renew <name>"))
 	} else if err != nil {
 		return "", nil, err
 	}
@@ -262,29 +262,33 @@ func listClients(dir string) (records []clientRecord, err error) {
 		names, e := visible(filepath.Join(users, key))
 		err = errors.Join(err, e)
 		for _, name := range names {
-			home := filepath.Join(users, key, name)
-			serials, e := visible(home)
+			own, e := userRecords(filepath.Join(users, key, name), name)
 			err = errors.Join(err, e)
-			var own []clientRecord
-			for _, serial := range serials {
-				path := filepath.Join(home, serial)
-				cert, cancelled, e := readRecord(path)
-				if e == nil && (cert.Subject.CommonName != name || serialName(cert) != serial) {
-					e = fmt.Errorf("the certificate in %s belongs elsewhere: user %q, serial %x", path, cert.Subject.CommonName, cert.SerialNumber)
-				}
-				if e != nil {
-					err = errors.Join(err, e)
-					continue
-				}
-				own = append(own, clientRecord{cert, cancelled})
-			}
-			slices.SortFunc(own, func(a, b clientRecord) int {
-				return cmp.Or(b.cert.NotBefore.Compare(a.cert.NotBefore), b.cert.SerialNumber.Cmp(a.cert.SerialNumber))
-			})
 			records = append(records, own...)
 		}
 	}
 	return records, err
+}
+
+// userRecords is listClients for the one user kept in home.
+func userRecords(home, name string) (own []clientRecord, err error) {
+	serials, err := visible(home)
+	for _, serial := range serials {
+		path := filepath.Join(home, serial)
+		cert, cancelled, e := readRecord(path)
+		if e == nil && (cert.Subject.CommonName != name || serialName(cert) != serial) {
+			e = fmt.Errorf("the certificate in %s belongs elsewhere: user %q, serial %x", path, cert.Subject.CommonName, cert.SerialNumber)
+		}
+		if e != nil {
+			err = errors.Join(err, e)
+			continue
+		}
+		own = append(own, clientRecord{cert, cancelled})
+	}
+	slices.SortFunc(own, func(a, b clientRecord) int {
+		return cmp.Or(b.cert.NotBefore.Compare(a.cert.NotBefore), b.cert.SerialNumber.Cmp(a.cert.SerialNumber))
+	})
+	return own, err
 }
 
 // userHome returns the directory of an existing user. It compares the spelling

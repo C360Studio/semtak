@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -209,6 +210,35 @@ func TestUserCommands(t *testing.T) {
 		cmd, out := semtak(t, tc.args...)
 		if code := exitCode(t, cmd.Run()); code != tc.code || !strings.Contains(out.String(), tc.want) {
 			t.Errorf("%q: exit code %d, want %d with %q in:\n%s", tc.args, code, tc.code, tc.want, out)
+		}
+	}
+}
+
+// spec: data-packages / Package command
+// spec: data-packages / Package warnings
+func TestPackageCommand(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca")
+	for _, args := range [][]string{{"ca", "init", "-dir", dir}, {"user", "add", "alice", "-dir", dir}} {
+		if cmd, out := semtak(t, args...); cmd.Run() != nil {
+			t.Fatalf("%q: %s", args, out)
+		}
+	}
+	for _, app := range []string{"atak", "itak", "wintak"} {
+		cmd, out := semtak(t, "package", "alice", "-client", app, "-host", "10.1.2.3", "-dir", dir)
+		if code := exitCode(t, cmd.Run()); code != 0 || !strings.Contains(out.String(), "private key") {
+			t.Errorf("%s: exit %d: %s", app, code, out)
+		}
+		if _, err := os.Stat(filepath.Join(cmd.Dir, "alice-"+app+".zip")); err != nil {
+			t.Error(err)
+		}
+	}
+	cmd, out := semtak(t, "package", "-h")
+	if code := exitCode(t, cmd.Run()); code != 0 {
+		t.Errorf("help: exit %d", code)
+	}
+	for _, app := range []string{"atak", "itak", "wintak"} {
+		if !regexp.MustCompile(`(?m)^  ` + app + ` +UNTESTED`).MatchString(out.String()) {
+			t.Errorf("the help does not mark %s as untested:\n%s", app, out)
 		}
 	}
 }
