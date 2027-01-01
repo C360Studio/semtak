@@ -27,4 +27,4 @@ No task changes a gate file: none exists on `main` at `e2a9c1b`, and no path bel
 
 ## 3. Close
 
-- [ ] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
+- [x] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced.
