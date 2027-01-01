@@ -4,5 +4,8 @@
   "services": {
     "service-manager": {"enabled": true, "config": {"http_host": "127.0.0.1", "http_port": 8070}},
     "metrics": {"enabled": false}
+  },
+  "components": {
+    "tak-stream": {"type": "gateway", "name": "tak-stream", "enabled": true}
   }
 }

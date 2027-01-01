@@ -70,7 +70,8 @@ func TestRunExitsCleanlyOnEachSignal(t *testing.T) {
 			cfg := filepath.Join(t.TempDir(), "semtak.json")
 			body := fmt.Sprintf(`{"version": "1.0.0", "platform": {"org": "test", "id": "box"}, "services": {
 				"service-manager": {"enabled": true, "config": {"http_host": "127.0.0.1", "http_port": %d}},
-				"metrics": {"enabled": false}}}`, port)
+				"metrics": {"enabled": false}},
+				"components": {"tak-stream": {"type": "gateway", "name": "tak-stream", "enabled": false}}}`, port)
 			if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
