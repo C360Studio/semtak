@@ -48,6 +48,56 @@ Each certificate SHALL be kept with its files in a new directory only the owner 
 - **WHEN** `semtak user renew bob` runs
 - **THEN** it exits non-zero and there is no user `bob`
 
+#### Scenario: All certificates cancelled
+
+- **GIVEN** a user `alice` whose every certificate is cancelled
+- **WHEN** `semtak user renew alice` runs
+- **THEN** `alice` has a new certificate that may be used, and the others stay cancelled
+
+### Requirement: Client certificate cancellation
+
+`semtak user cancel <name>` SHALL cancel every certificate of that user, or with `-serial` only the one named, permanently. Each certificate SHALL change in one step that needs no readable certificate. It SHALL report success only once the change is synced to disk, SHALL name each certificate it could not cancel and exit non-zero, and SHALL finish the work when run again. An unknown user or serial SHALL be refused, changing nothing.
+
+#### Scenario: Lost phone
+
+- **GIVEN** a user `alice` with two certificates
+- **WHEN** `semtak user cancel alice` runs
+- **THEN** both are cancelled and no other user's certificate is
+
+#### Scenario: One of two devices
+
+- **GIVEN** a user `alice` with two certificates
+- **WHEN** `semtak user cancel alice -serial` runs with the serial of one
+- **THEN** that one is cancelled and the other may still be used
+
+#### Scenario: Cancel interrupted
+
+- **GIVEN** a user `alice` with two certificates, and a cancel that failed after the first
+- **WHEN** `semtak user cancel alice` runs again
+- **THEN** both are cancelled and it exits zero
+
+#### Scenario: Sync fails
+
+- **GIVEN** a certificate directory that fails to sync
+- **WHEN** `semtak user cancel alice` runs
+- **THEN** it exits non-zero saying the cancel is in force but a power cut may undo it
+
+### Requirement: Client certificate check
+
+The authority SHALL tell a caller whether a client certificate is recorded and usable, cancelled, or cannot be judged, reading the record on every call. A certificate whose record is missing, unreadable or different SHALL be reported as one that cannot be judged, never as usable. A cancellation SHALL win over any other record of the same certificate.
+
+#### Scenario: Cancelled while the server runs
+
+- **GIVEN** a running process that was told a certificate is usable
+- **WHEN** another process cancels it and the first asks again
+- **THEN** it is told the certificate is cancelled
+
+#### Scenario: Record missing or damaged
+
+- **GIVEN** a certificate signed by the authority whose record is missing or damaged
+- **WHEN** a caller asks about it
+- **THEN** it is told the certificate cannot be judged, with the reason
+
 ### Requirement: User names
 
 A user name SHALL be 1 to 64 ASCII letters, digits, dots, hyphens and underscores, starting with a letter or digit. Any other name SHALL be refused, saying what is allowed.
@@ -80,13 +130,19 @@ With `-pem`, `semtak user add` and `semtak user renew` SHALL write the client ce
 
 ### Requirement: User list
 
-`semtak user list` SHALL print each certificate issued to a user with the user name, serial number and end date, newest first within a user, and mark those that have ended. A record it cannot read SHALL be named, with a non-zero exit, and SHALL NOT hide the others.
+`semtak user list` SHALL print each certificate issued to a user with the user name, serial number and end date, newest first within a user, and mark those that are cancelled or have ended. A record it cannot read SHALL be named, with a non-zero exit, and SHALL NOT hide the others.
 
 #### Scenario: Renewed user
 
 - **GIVEN** a user with an ended certificate and a renewed one
 - **WHEN** `semtak user list` runs
 - **THEN** both are shown with their serials and end dates, and only the first is marked as ended
+
+#### Scenario: Cancelled certificate
+
+- **GIVEN** a user with a cancelled certificate and a usable one
+- **WHEN** `semtak user list` runs
+- **THEN** both are shown, and only the first is marked as cancelled
 
 #### Scenario: Damaged record
 
