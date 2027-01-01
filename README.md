@@ -6,7 +6,7 @@ SemTak is a small field server: one binary on one box, for tens of ATAK, iTAK an
 
 ## Status
 
-The host runs and nothing else: `semtak run` starts SemEngine and its message store in one process. No TAK protocol is implemented yet, so no TAK client can connect to it.
+`semtak run` starts SemEngine and its message store in one process, and `semtak ca` creates a certificate authority. Neither uses the other yet. No TAK protocol is implemented yet, so no TAK client can connect to it.
 
 ## Run it
 
@@ -26,6 +26,27 @@ semtak run -config semtak.json        # serve until SIGINT or SIGTERM
 `http://127.0.0.1:8070/readyz` answers 200 once everything has started. Set `http_host` and `http_port` in the file to move it.
 
 **Power loss.** The built-in server forces every write to disk before it confirms it (`sync_interval: always` in NATS terms). A field box loses power without warning, and with the NATS default a power cut can lose confirmed writes and leave the graph wrong with no sign. The price is slower writes, most of all on SD cards. On your own server, set this and `max_pending: 536870912` yourself; SemEngine's [power-loss page](https://github.com/C360Studio/semengine/blob/v0.1.0-beta.3/docs/power-loss.md) explains both.
+
+## Certificates
+
+TAK clients and the server prove themselves with certificates from a private authority. Create it once:
+
+```bash
+semtak ca init -host 10.1.2.3                       # every address or name bbops connects to
+semtak ca export-root -out /media/usb/semtak-root.pem   # move the root key off the box
+semtak ca server -host 10.1.2.4                     # later: new address, or before two years are up
+```
+
+`init` writes to `.semtak/ca` (change it with `-dir`) and refuses a directory that exists. **Keep the exported `semtak-root.pem` offline and locked away: it is not encrypted.** Deleting `root.pem` does not wipe a flash card; to keep the root key off the box entirely, run `init` on another computer and copy everything except `root.pem`.
+
+| Ends | When | What to do |
+| --- | --- | --- |
+| Server certificate | At most two years after it is issued | `semtak ca server` with every address again, then restart the server. Clients need nothing new. Nothing reminds you; the command prints the date. |
+| The whole authority | Ten years after `init` | Run `init` in a new directory and bring every client on again. |
+
+Anyone who can read `issuing.pem` can issue certificates your server would accept, and there is no revocation. If it is stolen, start again with a new authority.
+
+Setup uses the box's clock. Check the dates it prints.
 
 ## Why another TAK server
 
