@@ -161,3 +161,29 @@ func TestFailedConnectionPrintsNoPassword(t *testing.T) {
 		}
 	}
 }
+
+// spec: certificate-authority / Authority creation
+// spec: certificate-authority / Root export
+// spec: certificate-authority / Server certificate names
+func TestCertificateAuthorityCommands(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca")
+	usb := filepath.Join(t.TempDir(), "offline.pem")
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"ca", "init", "-dir", dir}, 0},
+		{[]string{"ca", "init", "-dir", dir}, 1},
+		{[]string{"ca", "export-root", "-dir", dir, "-out", usb}, 0},
+		{[]string{"ca", "server", "-dir", dir, "-host", "10.1.2.3"}, 0},
+		{[]string{"ca", "renew"}, 2},
+	} {
+		cmd, out := semtak(t, tc.args...)
+		if code := exitCode(t, cmd.Run()); code != tc.code {
+			t.Errorf("%q: exit code %d, want %d\n%s", tc.args, code, tc.code, out)
+		}
+	}
+	if _, err := os.Stat(usb); err != nil {
+		t.Error(err)
+	}
+}
