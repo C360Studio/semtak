@@ -116,7 +116,7 @@ tasks:
     deps: [tools:ateam]
     cmds:
       # The checks the main ruleset requires. Keep in step with merge-check.yml.
-      - ATEAM_REQUIRED_CHECKS="${ATEAM_REQUIRED_CHECKS:-Required,Merge check}" "{{.ATEAM}}" review gate {{.CLI_ARGS}}
+      - ATEAM_REQUIRED_CHECKS="${ATEAM_REQUIRED_CHECKS:-Required,Merge check,Gate files}" "{{.ATEAM}}" review gate {{.CLI_ARGS}}
 
   check:
     desc: Run all local checks (lint + harness doctor + OpenSpec + test)
