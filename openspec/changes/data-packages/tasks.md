@@ -1,0 +1,23 @@
+# Tasks: data-packages
+
+Touches no path `scripts/gate-files.sh` matches.
+
+## 1. Approval
+
+- [ ] 1.1 Owner approves `proposal.md` and `design.md`. Hold: OPEN-Q proposal awaits owner approval
+
+## 2. Implementation
+
+- [ ] 2.1 Choose the certificate, D1 and D2 (premise: `internal/ca/user.go:251`, `:269`, `:292`, `:325`). Accept: a table of users covers the newest of two; newest cancelled, ended, not yet valid and PEM, each passed over for an older one that fits; the last valid second and the next; none left, refused naming `semtak user renew`; an unknown name and other capitals; an unreadable record named on stderr with a package still written, also when it is the newest; another user's damage not mentioned. `list` is unchanged.
+- [ ] 2.2 Check the chosen files, D2 (premise: `user.go:154`, `:362`). Accept: an identity and a trust store that is cut or empty, a missing trust store, an identity of another certificate, and a trust store of another authority are each refused naming the file, and nothing is written.
+- [ ] 2.3 ATAK package, D4 (premise: `docs/protocol/data-packages.md` *The manifest*, *The preference file*, *ATAK*). Accept: a test opens the zip and compares entry names, every manifest parameter and content, and every preference key, class and value with literals; `<preferences` and `<entry key` are in the first 8192 characters; both PKCS#12 entries are byte for byte the stored ones; each `cert/<file name>` names an entry; two runs have different `uid` values; entry dates are valid.
+- [ ] 2.4 iTAK package, D5 (premise: the same file, *iTAK*). Accept: exactly three entries, none in a folder, and keys compared as in 2.3.
+- [ ] 2.5 WinTAK package, D6 (premise: the same file, *WinTAK*). Accept: the outer zip holds a manifest with `uid` and `name` only and the inner zip it names; the inner one passes 2.3's checks; the two `uid` values differ.
+- [ ] 2.6 Write the file, D3 (premise: `internal/ca/store.go:200`, `:285`). Accept: mode 0600; an existing file is unchanged and the exit code is 1; a failed write leaves no file; the authority's folder, one below it and a link to one are refused; the authority's files are unchanged by every run.
+- [ ] 2.7 `semtak package`, D7 and D8 (premise: `cmd/semtak/main.go:45`; `internal/ca/issue.go:149`; `internal/ca/user_command.go:134`). Accept: the built binary writes each package; the output warns of the private key and names the cancel command with the serial, and says the layout is untested; the help marks each layout untested with its basis; a missing or unknown `-client`, a missing, repeated, IPv6 or malformed `-host`, a port of 0 and 65536, and a missing or second user exit 2 and write nothing; flags work before and after the user.
+- [ ] 2.8 `README.md`: one section after *Client certificates* (premise: `README.md:60`, `:67`). Accept: it says to renew before packaging for a second device, that the file holds a private key, and that the layouts are untested.
+- [ ] 2.9 `task verify` green on a clean tree; `ateam mutate` results, and `unzip -t`, `xmllint --noout` and `openssl pkcs12 -legacy` on the built binary's packages, recorded on the pull request.
+
+## 3. Close
+
+- [ ] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
