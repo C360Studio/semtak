@@ -1,0 +1,134 @@
+version: "3"
+
+vars:
+  # Pinned to match CI. revive runs with warningCode=1, so warnings are fatal and
+  # an unpinned release can fail CI on a new rule with no code change.
+  # tools:check fails when a local install drifts from the pin.
+  REVIVE_VERSION: v1.15.0
+  # The ateam pin has one source, .agents/ateam.json, which ateam doctor also
+  # reads. It is installed into the MAIN checkout's gitignored .tools/bin, so
+  # every linked worktree shares it and it never collides with a sister
+  # repository pinning another release in $(go env GOPATH)/bin. Hooks and MCP
+  # reach it through scripts/ateam; gates run it directly.
+  ATEAM_VERSION:
+    sh: jq -r .ateam_version .agents/ateam.json
+  ATEAM_BIN_DIR:
+    sh: echo "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.tools/bin"
+  ATEAM: "{{.ATEAM_BIN_DIR}}/ateam"
+  # ateam state spec-check shells out to openspec; CI installs this release.
+  OPENSPEC_VERSION: 1.7.0
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  build:
+    desc: Build the semtak binary into bin/
+    cmds:
+      - go build -o bin/semtak ./cmd/semtak
+
+  tools:install:
+    desc: Install pinned dev tools (revive; ateam into .tools/bin; openspec with npm)
+    cmds:
+      - go install github.com/mgechev/revive@{{.REVIVE_VERSION}}
+      - task: tools:ateam
+      # Without openspec on PATH, spec:check skips strict validation and passes,
+      # so a local run could be green where CI is red.
+      - task: tools:openspec
+
+  tools:ateam:
+    desc: Install the pinned ateam into the main checkout's .tools/bin (skips when already at the pin)
+    status:
+      - '"{{.ATEAM}}" version 2>/dev/null | grep -q "ateam {{.ATEAM_VERSION}} "'
+    # `go mod download` verifies the pin against sum.golang.org into the module
+    # cache. The install then skips the checksum database for ateam's path only,
+    # because `go install pkg@version` also loads the LATEST ateam go.mod for its
+    # deprecation notice, and right after an ateam release the database can 404
+    # that and fail every run. ateam's dependencies are still verified.
+    cmds:
+      - GOTOOLCHAIN=auto go mod download github.com/c360studio/ateam@{{.ATEAM_VERSION}}
+      - GOBIN="{{.ATEAM_BIN_DIR}}" GOTOOLCHAIN=auto GONOSUMDB=github.com/c360studio/ateam go install github.com/c360studio/ateam/cmd/ateam@{{.ATEAM_VERSION}}
+
+  tools:openspec:
+    desc: Install the pinned openspec CLI globally with npm (spec:check needs it on PATH)
+    status:
+      - 'openspec --version 2>/dev/null | grep -qx "{{.OPENSPEC_VERSION}}"'
+    cmds:
+      - npm install -g @fission-ai/openspec@{{.OPENSPEC_VERSION}}
+
+  tools:check:
+    desc: Verify pinned Go dev tools are installed at the expected version
+    silent: true
+    cmds:
+      - >-
+        command -v revive >/dev/null 2>&1 ||
+        { echo "revive is not installed. Run: task tools:install"; exit 1; }
+      - >-
+        installed="$(revive --version 2>/dev/null | awk '{print $NF}')";
+        expected="$(printf '%s' '{{.REVIVE_VERSION}}' | sed 's/^v//')";
+        [ "$installed" = "$expected" ] ||
+        { echo "revive $installed is installed but $expected is pinned. Run: task tools:install"; exit 1; }
+
+  lint:
+    desc: Run Go linters (vet, gofmt check, revive)
+    cmds:
+      - task: tools:check
+      - go vet ./...
+      # Tracked and untracked-but-not-ignored files only: a bare `gofmt -l .`
+      # would walk other agents' checkouts under .worktrees/. gofmt names a file
+      # it cannot parse on stderr and exits non-zero, so the exit code is
+      # checked as well as the list.
+      - |
+        files="$(git ls-files --cached --others --exclude-standard '*.go' | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
+        [ -n "$files" ] || exit 0
+        out="$(gofmt -l $files)" || exit 1
+        [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; exit 1; }
+      - revive -config revive.toml -formatter friendly ./...
+
+  test:
+    desc: Run unit tests with the race detector
+    cmds:
+      - go test -race ./...
+
+  # The session variables are unset so a gate run never takes the writer lease.
+  ateam:doctor:
+    desc: Run ateam doctor --check with the pinned ateam (installs it first if missing or drifted)
+    deps: [tools:ateam]
+    cmds:
+      - env -u ATEAM_SESSION_ID -u CLAUDE_SESSION_ID -u CODEX_SESSION_ID -u GEMINI_SESSION_ID "{{.ATEAM}}" doctor --check
+
+  spec:check:
+    desc: openspec validate --all --strict, then fail on a Hold written outside every task (ateam state spec-check)
+    deps: [tools:ateam]
+    cmds:
+      - '"{{.ATEAM}}" state spec-check'
+
+  spec:queue:
+    desc: Show each in-flight OpenSpec change with its ticked/total count, holds and caveats
+    deps: [tools:ateam]
+    cmds:
+      - '"{{.ATEAM}}" state spec-queue'
+
+  merge:check:
+    desc: Run ateam review gate on PR <n> (-- <n>). Reads GitHub, so it is not part of check
+    deps: [tools:ateam]
+    cmds:
+      # The checks the main ruleset requires. Keep in step with merge-check.yml.
+      - ATEAM_REQUIRED_CHECKS="${ATEAM_REQUIRED_CHECKS:-Required,Merge check}" "{{.ATEAM}}" review gate {{.CLI_ARGS}}
+
+  check:
+    desc: Run all local checks (lint + harness doctor + OpenSpec + test)
+    cmds:
+      - task: lint
+      - task: ateam:doctor
+      - task: spec:check
+      - task: test
+
+  verify:
+    desc: The gate ateam's reviewer and preflight contracts run (check + test-to-spec citations)
+    deps: [tools:ateam]
+    cmds:
+      - task: check
+      - '"{{.ATEAM}}" test-spec'

@@ -32,3 +32,17 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+.ateam/
+.worktrees/
+.enjoy-logs/
+
+# Built binaries.
+/bin/
+/semtak
+
+# Repo-local pinned tools (task tools:ateam).
+.tools/
+
+# macOS Finder metadata, and the backups `ateam init --force` writes.
+.DS_Store
+*.ateam-backup-*
