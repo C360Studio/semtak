@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/c360studio/semengine v0.1.0-beta.3
 	github.com/nats-io/nats-server/v2 v2.15.4
+	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
 require (

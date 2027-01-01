@@ -6,7 +6,7 @@ SemTak is a small field server: one binary on one box, for tens of ATAK, iTAK an
 
 ## Status
 
-`semtak run` starts SemEngine and its message store in one process, and `semtak ca` creates a certificate authority. Neither uses the other yet. No TAK protocol is implemented yet, so no TAK client can connect to it.
+`semtak run` starts SemEngine and its message store in one process, `semtak ca` creates a certificate authority, and `semtak user` issues client certificates from it. The server does not use them yet. No TAK protocol is implemented yet, so no TAK client can connect to it.
 
 ## Run it
 
@@ -42,9 +42,35 @@ semtak ca server -host 10.1.2.4                     # later: new address, or bef
 | Ends | When | What to do |
 | --- | --- | --- |
 | Server certificate | At most two years after it is issued | `semtak ca server` with every address again, then restart the server. Clients need nothing new. Nothing reminds you; the command prints the date. |
+| A client certificate | At most two years after it is issued | `semtak user renew`, then put the new files on the device. Nothing reminds you; `semtak user list` shows the dates. |
 | The whole authority | Ten years after `init` | Run `init` in a new directory and bring every client on again. |
 
-Anyone who can read `issuing.pem` can issue certificates your server would accept, and there is no revocation. If it is stolen, start again with a new authority.
+If `issuing.pem` is stolen, start again with a new authority: whoever holds it can issue certificates in its name.
+
+### Client certificates
+
+```bash
+semtak user add alice            # files for ATAK, iTAK or WinTAK
+semtak user add bbops -pem       # PEM files, for bbops
+semtak user renew alice          # another certificate: before two years are up, or for another device
+semtak user cancel alice         # a lost device: cancels all of alice's certificates
+semtak user list                 # who has what, until when, and what is cancelled
+```
+
+Each command prints where it put the files: a folder per certificate under `.semtak/ca/users`. Copy them to the client yourself.
+
+| Made with | Files |
+| --- | --- |
+| no flag | `client-<name>.p12` (certificate and private key) and `truststore.p12` (the authority). The password of both is `atakatak`. Everyone knows it, so **treat `client-<name>.p12` as you would an unlocked key.** |
+| `-pem` | `cert.pem`, `key.pem` (the private key, not encrypted) and `ca.pem` (the authority) |
+
+No real TAK client has been tried with these files yet.
+
+A user name is 1 to 64 letters, digits, dots, hyphens and underscores, starting with a letter or digit. It is the identity the server sees, not the callsign on the map. `Alice` and `alice` cannot both exist; to renew or cancel, type the name as it was added.
+
+**Lost device.** `cancel` cannot be undone, but the user stays: `renew` gives them a new certificate. To keep a user's other devices working, cancel one certificate with `-serial`, as `list` prints it. The list does not know which device holds which certificate. If `cancel` reports a failure, run it again. Until the server listens for TAK clients, a cancel is recorded but there is nothing yet that refuses the certificate.
+
+**Backups and moves.** The folder `users` is the record of who may connect: the server is to refuse a certificate that is not in it. Take it along when you move the authority or issue on another computer. Restoring an old backup brings back what was cancelled since, so cancel again after a restore.
 
 Setup uses the box's clock. Check the dates it prints.
 
