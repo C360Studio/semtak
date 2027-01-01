@@ -1,7 +1,7 @@
 # host-runtime Specification
 
 ## Purpose
-How one SemTak process starts, runs, checks its configuration and stops: SemEngine over an embedded or an external NATS server, before any TAK component is added.
+How one SemTak process starts, runs, checks its configuration and stops: SemEngine over an embedded or an external NATS server, with the TAK listener on by default.
 ## Requirements
 ### Requirement: Single-binary host boot
 
@@ -9,9 +9,9 @@ How one SemTak process starts, runs, checks its configuration and stops: SemEngi
 
 #### Scenario: Boot with the built-in configuration
 
-- **GIVEN** an empty data directory and no configuration file
+- **GIVEN** a certificate authority in its default directory, an empty data directory and no configuration file
 - **WHEN** `semtak run` starts
-- **THEN** the host reports ready and the JetStream store is under the data directory
+- **THEN** the host reports ready, listens for TAK clients, and the JetStream store is under the data directory
 
 #### Scenario: A boot step fails
 
@@ -95,7 +95,7 @@ The host SHALL run on the settings of the named configuration file, or of the bu
 
 ### Requirement: Offline validation
 
-`semtak validate` SHALL judge the configuration as `semtak run` does before it boots, including service settings, without opening a socket or writing to disk. It SHALL exit 0 when the configuration is valid and non-zero naming the fault when it is not.
+`semtak validate` SHALL judge the configuration as `semtak run` does before it boots, including service settings, without opening a socket or writing to disk. It SHALL NOT check that the certificate authority exists. It SHALL exit 0 when the configuration is valid and non-zero naming the fault when it is not.
 
 #### Scenario: Valid configuration beside a running host
 
@@ -108,4 +108,20 @@ The host SHALL run on the settings of the named configuration file, or of the bu
 - **GIVEN** a configuration with an unknown key in a service's settings
 - **WHEN** `semtak validate` reads it
 - **THEN** it exits non-zero naming the key
+
+### Requirement: TAK listener by default
+
+Listening for TAK clients SHALL be part of the built-in configuration, and of a configuration file that names no such component; a file SHALL be able to turn it off. A missing certificate authority SHALL fail the start, naming its directory and the command that creates one.
+
+#### Scenario: No certificate authority
+
+- **GIVEN** no certificate authority and a configuration that does not turn the TAK listener off
+- **WHEN** `semtak run` starts
+- **THEN** it exits non-zero naming the directory and `semtak ca init`
+
+#### Scenario: Listener turned off
+
+- **GIVEN** no certificate authority and a configuration file that disables the TAK listener
+- **WHEN** `semtak run` starts
+- **THEN** the host reports ready and does not listen for TAK clients
 
