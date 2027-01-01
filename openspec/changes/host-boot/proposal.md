@@ -1,5 +1,6 @@
 # Proposal: host-boot
-Approved-by:
+Approved-by: Coby (2027-01-01) sha256:c7121ee21c48
+Judged-by: codex (gpt-6.3-astra, medium) sha256:c7121ee21c48
 
 ## Track
 
