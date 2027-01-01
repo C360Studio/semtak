@@ -1,5 +1,6 @@
 # Proposal: message-routing
 Approved-by:
+Judged-by: codex (gpt-6.3-astra, medium) sha256:360f5ec0fd3a
 
 ## Track
 
