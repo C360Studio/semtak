@@ -79,7 +79,7 @@ func TestCommandRefusals(t *testing.T) {
 		{2, "10.1.2.3:8089", []string{"server", "-dir", dir, "-host", "10.1.2.3:8089"}},
 		{1, dir, []string{"init", "-dir", dir}},
 		{1, "inside the authority", []string{"export-root", "-dir", dir, "-out", filepath.Join(dir, "x.pem")}},
-		{1, "issuing.pem", []string{"server", "-dir", filepath.Join(dir, "missing")}},
+		{1, "missing", []string{"server", "-dir", filepath.Join(dir, "missing")}},
 	} {
 		if code, _, errOut := runMain(tt.args...); code != tt.code || !strings.Contains(errOut, tt.want) {
 			t.Errorf("%q: exit %d, want %d and %q: %s", tt.args, code, tt.code, tt.want, errOut)

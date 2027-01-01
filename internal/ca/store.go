@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -42,11 +43,18 @@ var (
 // certificates. The rename publishes it: before that a failure leaves nothing
 // at dir, and after it the authority is never removed.
 func create(dir string, hosts []string, now time.Time) (certs []*x509.Certificate, err error) {
-	dir = filepath.Clean(dir) // a trailing slash would make dir its own parent
-	parent := filepath.Dir(dir)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
+	dir = strings.TrimRight(dir, "/")
+	// Made from the text as given: MkdirAll follows links as the system does.
+	if parent, _ := filepath.Split(dir); parent != "" {
+		if err := os.MkdirAll(parent, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	dir, err = resolveNew(dir)
+	if err != nil {
 		return nil, err
 	}
+	parent := filepath.Dir(dir)
 	staged, err := os.MkdirTemp(parent, ".ca-init-*")
 	if err != nil {
 		return nil, err
@@ -108,19 +116,32 @@ func create(dir string, hosts []string, now time.Time) (certs []*x509.Certificat
 // new file, out, and returns the path it wrote. The original is removed only
 // once the copy is known to be complete and on disk.
 func exportRoot(dir, out string) (string, error) {
+	dir, err := resolveDir(dir)
+	if err != nil {
+		return "", err
+	}
 	rootPath := filepath.Join(dir, rootFile)
-	data, err := os.ReadFile(rootPath)
+	info, err := os.Lstat(rootPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("there is no %s: the root was already exported, or this is not an authority directory", rootPath)
 	} else if err != nil {
 		return "", err
 	}
-	parent, err := resolveOutside(dir, filepath.Dir(out))
+	if !info.Mode().IsRegular() {
+		// Removing a link would leave the key it points to.
+		return "", fmt.Errorf("%s is not a regular file; nothing was written", rootPath)
+	}
+	data, err := os.ReadFile(rootPath)
 	if err != nil {
 		return "", err
 	}
-	// Write through the resolved parent, so the path checked is the path used.
-	target := filepath.Join(parent, filepath.Base(out))
+	target, err := resolveNew(out)
+	if err != nil {
+		return "", err
+	}
+	if err := checkOutside(dir, filepath.Dir(target)); err != nil {
+		return "", err
+	}
 
 	if err := copyTo(target, data); errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("%s already exists; nothing was written and the root key is still in %s", target, rootPath)
@@ -147,32 +168,50 @@ func copyTo(target string, data []byte) error {
 	return syncDir(filepath.Dir(target))
 }
 
-// resolveOutside returns parent with its symlinks resolved, or an error if it is
-// dir or below it. It compares files, not names: one directory has several
-// names on a disk that ignores case.
-func resolveOutside(dir, parent string) (string, error) {
+// resolveDir returns the absolute path, free of links and "..", of the existing
+// directory the system reaches by path. Every path a user gives goes through it
+// or resolveNew before package filepath edits it: Clean, Join, Dir and Abs turn
+// "link/.." into ".", but the system follows the link first.
+func resolveDir(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = wd + "/" + path // not Join, which cleans
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+// resolveNew is resolveDir for a path whose last element need not exist. A path
+// ending in "/", "." or ".." gives an existing directory, which callers refuse.
+func resolveNew(path string) (string, error) {
+	parent, name := filepath.Split(path)
+	parent, err := resolveDir(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, name), nil
+}
+
+// checkOutside returns an error if parent is dir or below it. Both must be
+// resolved. It compares files, not names: one directory has several names on a
+// disk that ignores case.
+func checkOutside(dir, parent string) error {
 	authority, err := os.Stat(dir)
 	if err != nil {
-		return "", err
-	}
-	parent, err = filepath.Abs(parent)
-	if err != nil {
-		return "", err
-	}
-	parent, err = filepath.EvalSymlinks(parent)
-	if err != nil {
-		return "", err
+		return err
 	}
 	for p := parent; ; p = filepath.Dir(p) {
 		info, err := os.Stat(p)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if os.SameFile(authority, info) {
-			return "", fmt.Errorf("%s is inside the authority directory %s; choose a place outside it", parent, dir)
+			return fmt.Errorf("%s is inside the authority directory %s; choose a place outside it", parent, dir)
 		}
 		if p == filepath.Dir(p) {
-			return parent, nil
+			return nil
 		}
 	}
 }
@@ -180,6 +219,10 @@ func resolveOutside(dir, parent string) (string, error) {
 // replaceServer issues a new server key and certificate. The rename is the last
 // step that can fail, so a failure leaves the old pair in use.
 func replaceServer(dir string, hosts []string, now time.Time) (*x509.Certificate, error) {
+	dir, err := resolveDir(dir)
+	if err != nil {
+		return nil, err
+	}
 	issuing, err := loadIssuer(filepath.Join(dir, issuingFile))
 	if err != nil {
 		return nil, err

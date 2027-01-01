@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -226,7 +227,10 @@ func TestCreateFailsBeforePublication(t *testing.T) {
 
 // spec: certificate-authority / Failed authority creation
 func TestCreateParentSyncFails(t *testing.T) {
-	parent := t.TempDir()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(parent, "ca")
 	realSync := syncDir
 	swap(t, &syncDir, func(d string) error {
@@ -235,7 +239,7 @@ func TestCreateParentSyncFails(t *testing.T) {
 		}
 		return realSync(d)
 	})
-	_, err := create(dir, nil, testNow)
+	_, err = create(dir, nil, testNow)
 	if !errors.Is(err, errDisk) || !strings.Contains(err.Error(), dir+" was created") || !strings.Contains(err.Error(), "persistence is unconfirmed") {
 		t.Errorf("got %v", err)
 	}
@@ -449,4 +453,180 @@ func TestReplaceServerFails(t *testing.T) {
 		swap(t, &rename, func(string, string) error { return errDisk })
 		try("rename", nil, testNow, errDisk.Error())
 	})
+}
+
+// linkedTree makes a working directory in which the text and the system disagree
+// about "..":
+//
+//	ca/            an authority        far/ca/   another authority
+//	ca/sub/                            far/sub/
+//	ca/out -> ../far/sub               in -> ca/sub     away -> far/sub
+//
+// "ca/out/.." and "away/.." are far, and "in/.." is ca, but cleaned as text they
+// are ca, "." and ".".
+func linkedTree(t *testing.T) {
+	t.Helper()
+	work, source := t.TempDir(), newDir(t)
+	t.Chdir(work)
+	for _, dir := range []string{"ca", "far/ca"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for path, data := range snapshot(t, source) {
+			if path == source {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(path)), []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, dir := range []string{"ca/sub", "far/sub"} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"ca/out": "../far/sub", "in": "ca/sub", "away": "far/sub"} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// changed returns the paths that differ between two snapshots.
+func changed(before, after map[string]string) string {
+	var paths []string
+	for path, data := range after {
+		if old, ok := before[path]; !ok || old != data {
+			paths = append(paths, path)
+		}
+	}
+	for path := range before {
+		if _, ok := after[path]; !ok {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return strings.Join(paths, " ")
+}
+
+// The paths are literal: filepath.Join would clean away what is tested.
+//
+// spec: certificate-authority / Root export
+func TestExportFollowsLinksBeforeDotDot(t *testing.T) {
+	for _, tt := range []struct {
+		name, dir, out string
+		ok             bool
+		changed        string
+	}{
+		{"source is not an authority", "ca/out/..", "ca/offline.pem", false, ""},
+		{"destination is in the authority", "ca", "in/../offline.pem", false, ""},
+		{"destination is in the authority, absolute", "ca", "$PWD/in/../offline.pem", false, ""},
+		{"no file name", "ca", "away/..", false, ""},
+		{"folder name", "ca", "far/", false, ""},
+		{"destination is outside", "ca", "away/../offline.pem", true, "ca/root.pem far/offline.pem"},
+		{"source is the other authority", "away/../ca", "offline.pem", true, "far/ca/root.pem offline.pem"},
+		{"other authority from inside the first", "ca/out/../ca", "offline.pem", true, "far/ca/root.pem offline.pem"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			linkedTree(t)
+			before := snapshot(t, ".")
+			_, err := exportRoot(tt.dir, strings.Replace(tt.out, "$PWD", os.Getenv("PWD"), 1))
+			if (err == nil) != tt.ok {
+				t.Errorf("got error %v, want success %v", err, tt.ok)
+			}
+			if got := changed(before, snapshot(t, ".")); got != tt.changed {
+				t.Errorf("changed %q, want %q", got, tt.changed)
+			}
+		})
+	}
+}
+
+// A shell that entered a link keeps the link's name in PWD, which Go reports as
+// the working directory; ".." must still mean the real parent.
+//
+// spec: certificate-authority / Root export
+func TestExportFromLinkedWorkingDirectory(t *testing.T) {
+	linkedTree(t)
+	work, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work + "/in")
+	t.Setenv("PWD", work+"/in")
+	before := snapshot(t, work)
+	if _, err := exportRoot(work+"/ca", "../offline.pem"); err == nil {
+		t.Error("a destination in the authority was accepted")
+	}
+	sameFiles(t, work, before)
+}
+
+// spec: certificate-authority / Root export
+func TestExportRefusesLinkedRoot(t *testing.T) {
+	dir := newDir(t)
+	root, moved := filepath.Join(dir, "root.pem"), filepath.Join(dir, "moved.pem")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("moved.pem", root); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+	if _, err := exportRoot(dir, filepath.Join(t.TempDir(), "x.pem")); err == nil {
+		t.Error("exported, leaving the key behind the link")
+	}
+	sameFiles(t, dir, before)
+}
+
+// spec: certificate-authority / Authority creation
+func TestCreateFollowsLinksBeforeDotDot(t *testing.T) {
+	for _, tt := range []struct{ dir, want string }{
+		{"away/../new", "far/new"},
+		{"away/../new/", "far/new"},
+		{"away/../deep/new", "far/deep/new"},
+		{"new", "new"},
+		{"away/../ca", ""},
+		{"ca/.", ""},
+		{"away/..", ""},
+		{"", ""},
+	} {
+		t.Run(tt.dir, func(t *testing.T) {
+			linkedTree(t)
+			before := snapshot(t, ".")
+			_, err := create(tt.dir, nil, testNow)
+			if (err == nil) != (tt.want != "") {
+				t.Errorf("got %v", err)
+			}
+			if tt.want == "" {
+				sameFiles(t, ".", before)
+				return
+			}
+			checkServer(t, tt.want, "localhost")
+			for _, path := range strings.Fields(changed(before, snapshot(t, "."))) {
+				if path != filepath.Dir(tt.want) && path != tt.want && filepath.Dir(path) != tt.want {
+					t.Errorf("%s was touched", path)
+				}
+			}
+		})
+	}
+}
+
+// spec: certificate-authority / Server certificate names
+func TestReplaceServerFollowsLinksBeforeDotDot(t *testing.T) {
+	for _, tt := range []struct{ dir, changed string }{
+		{"away/../ca", "far/ca/server.pem"},
+		{"in/..", "ca/server.pem"},
+		{"ca/out/..", ""}, // far, which is not an authority
+	} {
+		t.Run(tt.dir, func(t *testing.T) {
+			linkedTree(t)
+			before := snapshot(t, ".")
+			if _, err := replaceServer(tt.dir, nil, testNow); (err == nil) != (tt.changed != "") {
+				t.Errorf("got %v", err)
+			}
+			if got := changed(before, snapshot(t, ".")); got != tt.changed {
+				t.Errorf("changed %q, want %q", got, tt.changed)
+			}
+		})
+	}
 }
