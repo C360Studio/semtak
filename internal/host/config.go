@@ -105,6 +105,9 @@ func fillDefaults(cfg *config.Config) error {
 		if named {
 			continue
 		}
+		if given, taken := cfg.Components[name]; taken {
+			return fmt.Errorf("component %s: its name is %q, not %q: correct the name, or give the entry another key", name, given.Name, def.Name)
+		}
 		if cfg.Components == nil {
 			cfg.Components = config.ComponentConfigs{}
 		}

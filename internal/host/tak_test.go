@@ -95,6 +95,52 @@ func TestFileDecidesAboutTheListener(t *testing.T) {
 	}
 }
 
+// An entry under the built-in instance's key is the operator's, whatever it
+// names: replacing it would listen on every address in place of what was asked.
+//
+// spec: host-runtime / Offline validation
+// spec: host-runtime / TAK listener by default
+func TestMisspelledListenerIsRefusedNotReplaced(t *testing.T) {
+	for name, tc := range map[string]struct{ entry, want string }{
+		"enabled":  {`{"type": "gateway", "name": "tak-strem", "enabled": true, "config": {"port": 9000}}`, `"tak-strem"`},
+		"disabled": {`{"type": "gateway", "name": "tak-strem", "enabled": false}`, `"tak-strem"`},
+		"null":     {`null`, `""`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(writeFile(t, `{"version": "1.0.0", "platform": {"org": "test", "id": "box"}, "components": {"tak-stream": `+tc.entry+`}}`))
+			for _, want := range []string{"component tak-stream", tc.want} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("Validate = %v, want an error with %s", err, want)
+				}
+			}
+		})
+	}
+}
+
+// Every setting a file gives a service is kept; only missing ones are filled.
+//
+// spec: host-runtime / Configuration file precedence
+func TestServiceEntriesAreKept(t *testing.T) {
+	cfg, err := loadConfig(writeFile(t, `{"version": "1.0.0", "platform": {"org": "test", "id": "box"}, "services": {
+		"service-manager": {"enabled": true, "config": {"http_host": "10.1.2.3"}},
+		"metrics": {"enabled": true, "config": {"port": 19090}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		enabled bool
+		config  string
+	}{
+		"service-manager": {true, `{"http_host":"10.1.2.3","http_port":8070}`},
+		"metrics":         {true, `{"port":19090}`},
+	} {
+		got := cfg.Services[name]
+		if got.Enabled != want.enabled || strings.ReplaceAll(string(got.Config), " ", "") != want.config {
+			t.Errorf("%s = enabled %v, %s, want %v, %s", name, got.Enabled, got.Config, want.enabled, want.config)
+		}
+	}
+}
+
 // spec: host-runtime / Offline validation
 func TestValidateJudgesTheListenerOffline(t *testing.T) {
 	inUse, err := net.Listen("tcp", "127.0.0.1:0")
