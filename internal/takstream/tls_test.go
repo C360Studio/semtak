@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,14 +202,15 @@ func TestSlowClientLosesOldestAndDelaysNobody(t *testing.T) {
 	for range total - lost {
 		got = append(got, number(slowReader))
 	}
-	for i, n := range got {
-		want := i // what had left the queue before the client's sockets were full
-		if i >= len(got)-queued {
-			want = total - len(got) + i // the newest
+	// How many gaps there are is up to the kernel: when it enlarges a socket's
+	// buffer, some more documents leave the queue.
+	for i := 1; i < len(got); i++ {
+		if got[i] <= got[i-1] {
+			t.Fatalf("the slow client read document %d after %d", got[i], got[i-1])
 		}
-		if n != want {
-			t.Fatalf("the slow client's document %d is %d, want %d", i, n, want)
-		}
+	}
+	if newest := got[len(got)-queued:]; !slices.Equal(newest, []int{396, 397, 398, 399}) {
+		t.Errorf("the slow client's last documents are %v, want the newest, 396 to 399", newest)
 	}
 	if !strings.Contains(h.log.String(), "losing its oldest events") {
 		t.Error("the loss is not logged")
