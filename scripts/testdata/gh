@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake gh for gatefiles_test.go: answers the reads gate-files.sh makes from
+# files in $FAKE_GH_DIR. A <key>.fail file holding n fails the next n calls
+# after printing a partial page; a <key>.then file replaces the answer after
+# the first success.
+d=$FAKE_GH_DIR
+case "$*" in
+  "api repos/{owner}/{repo}/pulls/7") key=pull ;;
+  "api --paginate repos/{owner}/{repo}/pulls/7/files?per_page=100") key=files ;;
+  "api --paginate repos/{owner}/{repo}/issues/7/comments?per_page=100") key=comments ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
+esac
+n=$(cat "$d/$key.fail" 2>/dev/null || echo 0)
+if [ "$n" -gt 0 ]; then
+  echo $((n - 1)) > "$d/$key.fail"
+  printf '[{"filename":"partial/page.md"}]'
+  exit 1
+fi
+cat "$d/$key"
+if [ -e "$d/$key.then" ]; then mv "$d/$key.then" "$d/$key"; fi

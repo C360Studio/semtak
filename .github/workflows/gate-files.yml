@@ -1,0 +1,55 @@
+name: Gate files
+
+# Fails a pull request that touches a gate file until the owner approves its
+# live head; scripts/gate-files.sh holds the list and the rule.
+#
+# The script comes from the base commit, so a pull request that edits the list
+# is judged by the old one. This file itself is read from the pull request's
+# merge ref (see merge-check.yml), so a pull request that rewrites it is judged
+# by its own copy, and review is the control. One that deletes it or renames the
+# job reports no Gate files check, which the main ruleset requires; a skipped
+# job under that name would pass, so that is review's to catch.
+on:
+  pull_request:
+    # The default branch only, as in merge-check.yml.
+    branches: [main]
+    # edited: a retarget changes the file list but not the head.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+
+concurrency:
+  group: gate-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate-files:
+    # Skipped and renamed on a draft, so a draft head carries no check run named
+    # Gate files (GitHub counts a skipped one as passing). Removing a label still
+    # runs it, so revoking an approval replaces an earlier pass at the same head.
+    name: ${{ github.event.pull_request.draft && github.event.action != 'unlabeled' && 'Gate files (draft, skipped)' || 'Gate files' }}
+    if: ${{ !github.event.pull_request.draft || github.event.action == 'unlabeled' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      # Only the pull request that adds the script has a base without it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ hashFiles('scripts/gate-files.sh') == '' }}
+        with:
+          persist-credentials: false
+
+      - name: Fail a gate-file change the owner has not approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The head this run was started for: the script judges no other.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/gate-files.sh "$PR_NUMBER" "$HEAD_SHA"
