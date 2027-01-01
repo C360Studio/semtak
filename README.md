@@ -19,7 +19,7 @@ semtak run -config semtak.json        # serve until SIGINT or SIGTERM
 
 | Flag | Meaning |
 | --- | --- |
-| `-config` | A SemEngine configuration file. Without it, built-in settings apply ([`internal/host/default.json`](internal/host/default.json)). The file's settings apply at every start; there is no need to raise its `version`. |
+| `-config` | A SemEngine configuration file. Without it, built-in settings apply ([`internal/host/default.json`](internal/host/default.json)). The file's settings apply at every start; there is no need to raise its `version`. What it leaves out of the `service-manager` and `metrics` services keeps the built-in value. `SEMENGINE_PLATFORM_*` and `SEMENGINE_NATS_URLS` variables are refused, because they would override the file. |
 | `-data-dir` | Where the built-in NATS server keeps its store (default `.semtak`). One `semtak` at a time can use it. |
 | `-nats-url` | Use your own NATS server, with JetStream, instead of the built-in one. |
 

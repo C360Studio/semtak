@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 
 	"github.com/c360studio/semengine/component"
@@ -47,11 +48,17 @@ func loadConfig(path string) (*config.Config, error) {
 			return nil, fmt.Errorf("read configuration: %w", err)
 		}
 	}
+	if err := refuseEnvironment(); err != nil {
+		return nil, err
+	}
 	cfg, err := config.NewLoader().LoadFromBytes(raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := refuseNATSURLs(raw); err != nil {
+		return nil, err
+	}
+	if err := fillServiceDefaults(cfg); err != nil {
 		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
@@ -63,7 +70,60 @@ func loadConfig(path string) (*config.Config, error) {
 	return cfg, nil
 }
 
-// refuseNATSURLs refuses server URLs set anywhere but the command line, which
+// refuseEnvironment refuses the variables SemEngine's loader puts over the
+// file's settings. One that changed the platform ID would give the deployment
+// another identity for as long as it was set. SemEngine itself refuses the
+// credential variables.
+func refuseEnvironment() error {
+	for _, name := range []string{"SEMENGINE_PLATFORM_ID", "SEMENGINE_PLATFORM_TYPE", "SEMENGINE_PLATFORM_REGION"} {
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("%s is set: unset it, and set the platform in the configuration file", name)
+		}
+	}
+	if os.Getenv("SEMENGINE_NATS_URLS") != "" {
+		return errors.New("SEMENGINE_NATS_URLS is set: name an external server with -nats-url instead")
+	}
+	return nil
+}
+
+// fillServiceDefaults gives cfg the built-in document's service settings where
+// it leaves them out. SemEngine's own defaults open the HTTP and the metrics
+// listener on every interface, on ports bbops uses.
+func fillServiceDefaults(cfg *config.Config) error {
+	var builtIn config.Config
+	if err := json.Unmarshal(defaultConfig, &builtIn); err != nil {
+		return fmt.Errorf("parse the built-in configuration: %w", err)
+	}
+	for name, def := range builtIn.Services {
+		given, ok := cfg.Services[name]
+		if !ok {
+			cfg.Services[name] = def // never a nil map: the loader lists heartbeat
+			continue
+		}
+		if len(def.Config) == 0 {
+			continue
+		}
+		var settings, defaults map[string]json.RawMessage
+		if err := json.Unmarshal(def.Config, &defaults); err != nil {
+			return fmt.Errorf("parse the built-in %s config: %w", name, err)
+		}
+		if len(given.Config) > 0 {
+			if err := json.Unmarshal(given.Config, &settings); err != nil {
+				return fmt.Errorf("service %s config: %w", name, err)
+			}
+		}
+		maps.Copy(defaults, settings)
+		filled, err := json.Marshal(defaults)
+		if err != nil {
+			return fmt.Errorf("service %s config: %w", name, err)
+		}
+		given.Config = filled
+		cfg.Services[name] = given
+	}
+	return nil
+}
+
+// refuseNATSURLs refuses server URLs set in the document, which
 // the host would otherwise ignore without a word. It reads the document because
 // the loader fills in a default URL that looks the same as a written one.
 func refuseNATSURLs(raw []byte) error {
@@ -77,9 +137,6 @@ func refuseNATSURLs(raw []byte) error {
 	}
 	if len(doc.NATS.URLs) > 0 {
 		return errors.New("the configuration sets nats.urls: name an external server with -nats-url instead")
-	}
-	if os.Getenv("SEMENGINE_NATS_URLS") != "" {
-		return errors.New("SEMENGINE_NATS_URLS is set: name an external server with -nats-url instead")
 	}
 	return nil
 }
