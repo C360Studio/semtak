@@ -1,6 +1,6 @@
 # Design: built-in-ca
 
-Drafted by claude (opus, medium) in the developer run, under the design skill. The owner rules; every decision is open with a recommendation.
+Drafted by claude (opus, medium) in the developer run, under the design skill. The owner has chosen D3; the other decisions are open with a recommendation.
 
 ## Context
 
@@ -47,9 +47,14 @@ Layout, in `-dir` (default `.semtak/ca`), directory 0700 and files 0600: `root.p
 
 ### D3. Key type, size and lifetimes
 
-- **A (recommended): the recorded profile.** RSA 2048, SHA-256; 3652 days for the root, 730 for the rest. A certificate's end is cut to its issuer's, because past that the chain fails anyway and a later date would mislead. Consequence: everything ends 730 days after `init`, and replacing the issuing authority needs the exported root, a command that does not exist, and a new trust store on each ATAK client. An issue is filed for it on approval.
-- **B: the issuing authority lasts as long as the root.** Removes the two-year end for clients, and the later command is needed only after a key theft. Departs from the issue's "lifetimes follow `docs/protocol/`", and a stolen issuing key stays useful for ten years.
+Owner's choice: **B**, in the words "ten years is fine" (coordinator conversation, 2027-01-01), given when asked whether the issuing authority should last two years or ten. It departs from the issue's "lifetimes follow `docs/protocol/`" for that one certificate.
+
+- **A: the recorded profile throughout.** RSA 2048, SHA-256; 3652 days for the root, 730 for the rest. Everything ends 730 days after `init`, and a new issuing authority means a new trust store on each ATAK client.
+- **B (chosen): as A, but the issuing authority lasts 3652 days, like the root.** `init` gives both the same end, and the cut below keeps the issuing authority from outlasting the root. Cost: a stolen issuing key stays useful for up to ten years.
 - **C: larger keys for the two authorities.** No source shows a client with them.
+- A certificate's end is cut to its issuer's, because past that the chain fails anyway and a later date would mislead. Under B this shortens server and client certificates only in the authority's last two years.
+- What ends when: the server certificate 730 days after it is issued, renewed with `ca server` (D2) without touching clients; each client certificate 730 days after it is issued, replaced through #8; both authorities together at 3652 days, replaced by a new `init`.
+- **No command replaces the issuing authority, and no issue is filed for one.** It would serve only a stolen issuing key, since the root ends at the same time. There it is no better than a new `init`: ATAK needs a new trust store either way, and with no revocation the stolen authority would still chain to the kept root. The exported root therefore has no routine use; moving it off means a stolen box cannot create further authorities.
 - Path length is limited to 1 on the root and 0 on the issuing authority, so an issued certificate cannot act as an authority. Extended key usage is left non-critical, Go's default; the recorded profile marks it critical, but no recorded client behaviour depends on that.
 - **Adopter seam:** #8 issues through the same function and gets the cut-off and backdating with no extra code.
 
@@ -81,4 +86,4 @@ None; nothing is deployed. Undo is a revert.
 
 ## Open Questions
 
-None beyond D1 to D5, each with its recommended option above.
+None beyond D1, D2, D4 and D5, each with its recommended option above. D3 is the owner's choice.

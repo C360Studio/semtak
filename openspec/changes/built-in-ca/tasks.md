@@ -6,14 +6,13 @@
 
 ## 2. Implementation
 
-- [ ] 2.1 `internal/ca` issuing: an issuer of certificate plus `crypto.Signer`, the D3 profile, D4 backdating, the cut to the issuer's end (premise: `docs/protocol/tls-and-pkcs12.md` *Keys*). Accept: tests with literal expected values check chain, key size, key usages, path lengths, validity window and distinct serials; a signer that is not an RSA key type can issue.
+- [ ] 2.1 `internal/ca` issuing: an issuer of certificate plus `crypto.Signer`, the D3 profile (option B), D4 backdating, the cut to the issuer's end (premise: `docs/protocol/tls-and-pkcs12.md` *Keys*). Accept: tests with literal expected values check chain, key size, key usages, path lengths, validity window and distinct serials; a signer that is not an RSA key type can issue.
 - [ ] 2.2 `init`: D1 layout, temporary directory, sync and rename (premise: `go.mod` has no dependency, and none is added). Accept: modes are 0700 and 0600; a second run fails and every file is byte-identical; a failed run leaves no authority.
 - [ ] 2.3 `export-root`. Accept: the copy equals the original and `root.pem` is gone; an existing target or a failed write leaves `root.pem` in place; `ca server` still works afterwards.
 - [ ] 2.4 `ca server` and the `-host` check. Accept: the new certificate verifies for each given name and not for another; a URL, a port and `10.0.0.256` are refused; a failure leaves the old `server.pem`.
 - [ ] 2.5 `cmd/semtak`: one `ca` case, with help stating key type, size and lifetimes (premise: `cmd/semtak/main.go:12-19`; PR #17 changes the same lines, so merge `main` after it lands). Accept: the built binary runs the three commands, and an unknown one exits 2.
-- [ ] 2.6 `README.md`: the commands and the offline root (premise: `README.md` *Status* says nothing is implemented).
-- [ ] 2.7 File the issue for renewing the issuing authority. Accept: its link is on the pull request.
-- [ ] 2.8 `task verify` green on a clean tree; `ateam mutate` results and an `openssl verify` run against the built binary's files recorded on the pull request.
+- [ ] 2.6 `README.md`: the commands and the offline root (premise: `README.md` *Status* says nothing is implemented). Accept: it says what ends after two years and after ten, and what to do about each.
+- [ ] 2.7 `task verify` green on a clean tree; `ateam mutate` results and an `openssl verify` run against the built binary's files recorded on the pull request.
 
 ## 3. Close
 

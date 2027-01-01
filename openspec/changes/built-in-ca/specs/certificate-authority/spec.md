@@ -20,13 +20,19 @@
 
 ### Requirement: Certificate profile
 
-Keys SHALL be 2048-bit RSA and signatures SHA-256. The root SHALL last 3652 days from issue, and the issuing authority and server certificate 730 days, but no certificate SHALL end after its issuer. Each certificate SHALL be valid from 24 hours before it is issued and carry a random serial number.
+Keys SHALL be 2048-bit RSA and signatures SHA-256. The root and the issuing authority SHALL last 3652 days from issue, and the server certificate 730 days, but no certificate SHALL end after its issuer. Each certificate SHALL be valid from 24 hours before it is issued and carry a random serial number.
 
 #### Scenario: Device clock behind
 
 - **GIVEN** a certificate just issued
 - **WHEN** a device whose clock is 23 hours behind verifies it
 - **THEN** it is valid
+
+#### Scenario: New authority's end dates
+
+- **GIVEN** an authority just created
+- **WHEN** its certificates are read
+- **THEN** the root and the issuing authority end together 3652 days after creation, and the server certificate after 730 days
 
 #### Scenario: Issuer ends first
 
@@ -85,6 +91,12 @@ The server certificate SHALL carry each name and address given with `-host`, plu
 - **GIVEN** an authority whose root has been exported
 - **WHEN** `semtak ca server -host 10.1.2.3` runs
 - **THEN** the new server certificate verifies for `10.1.2.3` against the unchanged authority certificates
+
+#### Scenario: Server certificate has ended
+
+- **GIVEN** an authority whose server certificate has ended and whose issuing authority has not
+- **WHEN** `semtak ca server` runs
+- **THEN** the new server certificate verifies against the unchanged authority certificates
 
 #### Scenario: Address with a port
 
