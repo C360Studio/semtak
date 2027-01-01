@@ -34,12 +34,14 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// writeConfig writes a configuration whose health page is on port.
+// writeConfig writes a configuration whose health page is on port, with no TAK
+// listener.
 func writeConfig(t *testing.T, port int) string {
 	t.Helper()
 	return writeFile(t, fmt.Sprintf(`{"version": "1.0.0", "platform": {"org": "test", "id": "box"}, "services": {
 		"service-manager": {"enabled": true, "config": {"http_host": "127.0.0.1", "http_port": %d}},
-		"metrics": {"enabled": false}}}`, port))
+		"metrics": {"enabled": false}},
+		"components": {"tak-stream": {"type": "gateway", "name": "tak-stream", "enabled": false}}}`, port))
 }
 
 func writeFile(t *testing.T, body string) string {

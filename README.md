@@ -6,11 +6,13 @@ SemTak is a small field server: one binary on one box, for tens of ATAK, iTAK an
 
 ## Status
 
-`semtak run` starts SemEngine and its message store in one process, `semtak ca` creates a certificate authority, and `semtak user` issues client certificates from it. The server does not use them yet. No TAK protocol is implemented yet, so no TAK client can connect to it.
+`semtak run` starts SemEngine and its message store in one process, `semtak ca` creates a certificate authority, and `semtak user` issues client certificates from it. The server listens for TAK clients on port 8089 and admits those with a certificate from that authority. It does not pass messages on yet: it checks what a client sends and discards it. It does not answer pings either, so ATAK drops the connection after about 25 seconds and connects again, over and over. No real TAK client has been tried.
 
 ## Run it
 
 Linux and macOS only for now.
+
+Create the [authority](#certificates) first: without one, `run` stops with an error.
 
 ```bash
 semtak validate -config semtak.json   # check a configuration; starts nothing
@@ -19,11 +21,26 @@ semtak run -config semtak.json        # serve until SIGINT or SIGTERM
 
 | Flag | Meaning |
 | --- | --- |
-| `-config` | A SemEngine configuration file. Without it, built-in settings apply ([`internal/host/default.json`](internal/host/default.json)). The file's settings apply at every start; there is no need to raise its `version`. What it leaves out of the `service-manager` and `metrics` services keeps the built-in value. `SEMENGINE_PLATFORM_*` and `SEMENGINE_NATS_URLS` variables are refused, because they would override the file. |
+| `-config` | A SemEngine configuration file. Without it, built-in settings apply ([`internal/host/default.json`](internal/host/default.json)). The file's settings apply at every start; there is no need to raise its `version`. What it leaves out of the `service-manager` and `metrics` services keeps the built-in value, and the TAK listener is on unless the file turns it off. `SEMENGINE_PLATFORM_*` and `SEMENGINE_NATS_URLS` variables are refused, because they would override the file. |
 | `-data-dir` | Where the built-in NATS server keeps its store (default `.semtak`). One `semtak` at a time can use it. |
 | `-nats-url` | Use your own NATS server, with JetStream, instead of the built-in one. |
 
 `http://127.0.0.1:8070/readyz` answers 200 once everything has started. Set `http_host` and `http_port` in the file to move it.
+
+**TAK listener.** To change a setting, name the listener in the file; what you leave out keeps its default. `"enabled": false` turns it off. `validate` does not check that the authority exists.
+
+```json
+"components": {"tak-stream": {"type": "gateway", "name": "tak-stream", "enabled": true, "config": {"port": 8089}}}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `host`, `port` | `0.0.0.0`, `8089` | The address to listen on. `0.0.0.0` is every IPv4 address; `::` adds IPv6. |
+| `ca_dir` | `.semtak/ca` | The authority's directory. `-data-dir` does not move it. |
+| `max_connections` | `500` | The next one is turned away. |
+| `max_event_bytes` | `65536` | A longer event is dropped and the client stays connected. It cannot be raised: ATAK would lose such an event. |
+| `idle_timeout` | `5m` | A client that completes no event for this long is disconnected. Below `3m`, that hits ATAK devices standing still. |
+| `queue_events` | `1000` | Events waiting for one client. A client that reads too slowly loses its oldest. |
 
 **Power loss.** The built-in server forces every write to disk before it confirms it (`sync_interval: always` in NATS terms). A field box loses power without warning, and with the NATS default a power cut can lose confirmed writes and leave the graph wrong with no sign. The price is slower writes, most of all on SD cards. On your own server, set this and `max_pending: 536870912` yourself; SemEngine's [power-loss page](https://github.com/C360Studio/semengine/blob/v0.1.0-beta.3/docs/power-loss.md) explains both.
 
@@ -68,9 +85,9 @@ No real TAK client has been tried with these files yet.
 
 A user name is 1 to 64 letters, digits, dots, hyphens and underscores, starting with a letter or digit. It is the identity the server sees, not the callsign on the map. `Alice` and `alice` cannot both exist; to renew or cancel, type the name as it was added.
 
-**Lost device.** `cancel` cannot be undone, but the user stays: `renew` gives them a new certificate. To keep a user's other devices working, cancel one certificate with `-serial`, as `list` prints it. The list does not know which device holds which certificate. If `cancel` reports a failure, run it again. Until the server listens for TAK clients, a cancel is recorded but there is nothing yet that refuses the certificate.
+**Lost device.** `cancel` cannot be undone, but the user stays: `renew` gives them a new certificate. To keep a user's other devices working, cancel one certificate with `-serial`, as `list` prints it. The list does not know which device holds which certificate. If `cancel` reports a failure, run it again. A running server refuses the certificate from then on and cuts off a device that is connected within about ten seconds. If it cannot read a record, it refuses new connections with that certificate, keeps those already open, and logs it.
 
-**Backups and moves.** The folder `users` is the record of who may connect: the server is to refuse a certificate that is not in it. Take it along when you move the authority or issue on another computer. Restoring an old backup brings back what was cancelled since, so cancel again after a restore.
+**Backups and moves.** The folder `users` is the record of who may connect: the server refuses a certificate that is not in it. Take it along when you move the authority or issue on another computer. Restoring an old backup brings back what was cancelled since, so cancel again after a restore.
 
 Setup uses the box's clock. Check the dates it prints.
 

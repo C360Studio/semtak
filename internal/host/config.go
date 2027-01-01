@@ -22,6 +22,8 @@ import (
 	"github.com/c360studio/semengine/natsclient"
 	"github.com/c360studio/semengine/payloadregistry"
 	"github.com/c360studio/semengine/service"
+
+	"github.com/c360studio/semtak/internal/takstream"
 )
 
 // defaultConfig is the configuration used when no file is named. Its HTTP port
@@ -58,7 +60,7 @@ func loadConfig(path string) (*config.Config, error) {
 	if err := refuseNATSURLs(raw); err != nil {
 		return nil, err
 	}
-	if err := fillServiceDefaults(cfg); err != nil {
+	if err := fillDefaults(cfg); err != nil {
 		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
@@ -86,13 +88,27 @@ func refuseEnvironment() error {
 	return nil
 }
 
-// fillServiceDefaults gives cfg the built-in document's service settings where
-// it leaves them out. SemEngine's own defaults open the HTTP and the metrics
-// listener on every interface, on ports bbops uses.
-func fillServiceDefaults(cfg *config.Config) error {
+// fillDefaults gives cfg the built-in document's service settings where it leaves
+// them out, and the built-in components it does not name. SemEngine's own service
+// defaults open the HTTP and the metrics listener on every interface, on ports
+// bbops uses.
+func fillDefaults(cfg *config.Config) error {
 	var builtIn config.Config
 	if err := json.Unmarshal(defaultConfig, &builtIn); err != nil {
 		return fmt.Errorf("parse the built-in configuration: %w", err)
+	}
+	for name, def := range builtIn.Components {
+		named := false // under any instance name, and also when it is disabled
+		for _, given := range cfg.Components {
+			named = named || given.Name == def.Name
+		}
+		if named {
+			continue
+		}
+		if cfg.Components == nil {
+			cfg.Components = config.ComponentConfigs{}
+		}
+		cfg.Components[name] = def
 	}
 	for name, def := range builtIn.Services {
 		given, ok := cfg.Services[name]
@@ -196,6 +212,9 @@ func newRegistries() (registries, error) {
 		components: component.NewRegistry(),
 		payloads:   payloadregistry.New(),
 		services:   service.NewServiceRegistry(),
+	}
+	if err := takstream.Register(reg.components); err != nil {
+		return reg, fmt.Errorf("register components: %w", err)
 	}
 	if err := message.RegisterPayloads(reg.payloads); err != nil {
 		return reg, fmt.Errorf("register payloads: %w", err)
