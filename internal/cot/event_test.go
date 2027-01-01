@@ -146,8 +146,19 @@ func TestParseRefusesMalformedXML(t *testing.T) {
 		{with(``) + `<event/>`, "root"},
 		{with(``) + `x`, "outside"},
 		{`x` + with(``), "outside"},
+		{with(``) + `<!--after-->`, "outside"},
+		{with(``) + `<?after ok?>`, "outside"},
+		{with(``) + `<![CDATA[ ]]>`, "outside"},
+		{with(``) + `&#32;`, "outside"},
+		{with(``) + "\u00a0", "outside"},
+		{with(``) + "\n<!--after-->", "outside"},
+		{`&#32;` + with(``), "outside"},
+		{`<![CDATA[ ]]>` + with(``), "outside"},
 	} {
 		refused(t, c.doc, c.part)
+	}
+	if _, err := Parse([]byte(" <!--before-->" + with(``) + " \t\r\n")); err != nil {
+		t.Errorf("comment before and whitespace after: %v", err)
 	}
 	// The same attribute name on two elements, or in two namespaces, is legal.
 	if _, err := Parse([]byte(with(`<detail><a xmlns:p="u" b="1" p:b="2"/><a b="1"/></detail>`))); err != nil {
@@ -177,6 +188,54 @@ func TestMarshalWritesTheDocument(t *testing.T) {
 		`<point lat="1.5" lon="-0.0000001" hae="9999999" ce="0" le="0"/>` + oddDetail + `</event>`
 	if err != nil || string(got) != want {
 		t.Errorf("err %v\ngot  %s\nwant %s", err, got, want)
+	}
+}
+
+// The output is checked as well as the parsed value, which would not show
+// something lost by the first Parse.
+//
+// spec: cot-codec / Event writing
+func TestUnknownPointAttributesAreKept(t *testing.T) {
+	const extended = `<point lat="1.5" lon="-2.25" hae="9999999" ce="10" le="9999999" xmlns:p="urn:p" extra="a&lt;b" p:lat="7" x:q="8"/>`
+	doc := `<event ` + attrs + ` xmlns:x="urn:x">` + strings.Replace(extended, `lat="1.5" `, ``, 1)
+	doc = strings.Replace(doc, `x:q="8"`, `x:q="8" lat="1.5"`, 1) + `<detail/></event>`
+	e, err := Parse([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (Point{Lat: 1.5, Lon: -2.25, HAE: 9999999, CE: 10, LE: 9999999}); e.Point != want {
+		t.Errorf("point %+v, want %+v", e.Point, want)
+	}
+	out, err := e.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), extended) {
+		t.Errorf("point attributes lost: %s", out)
+	}
+	if again, err := Parse(out); err != nil || !reflect.DeepEqual(again, e) {
+		t.Errorf("reparse: %v\n%+v\n%+v", err, again, e)
+	}
+}
+
+// An element of another namespace is not the event's own point or detail.
+//
+// spec: cot-codec / Event parsing
+func TestParseIgnoresExtensionChildren(t *testing.T) {
+	open := `<event ` + attrs + ` xmlns:x="urn:x">`
+	extension := `<x:point lat="0" lon="0" hae="0" ce="0" le="0"/><x:detail><contact callsign="theirs"/></x:detail>`
+	for _, body := range []string{extension + point + `<detail/>`, point + `<detail/>` + extension} {
+		e, err := Parse([]byte(open + body + `</event>`))
+		if err != nil || e.Point.Lat != 1.5 || e.Detail != `<detail/>` {
+			t.Errorf("%v: point %+v, detail %q", err, e.Point, e.Detail)
+		}
+	}
+	refused(t, open+extension+`</event>`, "point")
+	refused(t, `<x:event xmlns:x="urn:x" `+attrs+`>`+point+`</x:event>`, "x:event")
+	// A default namespace on the whole event changes none of its names.
+	e, err := Parse([]byte(`<event xmlns="urn:cot" ` + attrs + `>` + point + `<detail><contact callsign="A"/></detail></event>`))
+	if c, ok := e.Contact(); err != nil || !ok || c.Callsign != "A" {
+		t.Errorf("default namespace: %v, contact %+v %t", err, c, ok)
 	}
 }
 
@@ -224,6 +283,38 @@ func TestMarshalSizeLimit(t *testing.T) {
 	}
 }
 
+// unknownAttrs lists the attributes of the event and its point that have no
+// field of their own, read from the document and not from a parsed Event.
+func unknownAttrs(t *testing.T, doc []byte) [2][]xml.Attr {
+	t.Helper()
+	var d struct {
+		XMLName xml.Name
+		Attrs   []xml.Attr `xml:",any,attr"`
+		Points  []struct {
+			XMLName xml.Name
+			Attrs   []xml.Attr `xml:",any,attr"`
+		} `xml:"point"`
+	}
+	if err := xml.Unmarshal(doc, &d); err != nil {
+		t.Fatal(err)
+	}
+	var out [2][]xml.Attr
+	keep := func(i int, attrs []xml.Attr, known string) {
+		for _, a := range attrs {
+			if a.Name.Space != "" || !strings.Contains(known, " "+a.Name.Local+" ") {
+				out[i] = append(out[i], a)
+			}
+		}
+	}
+	keep(0, d.Attrs, " version uid type how time start stale ")
+	for _, p := range d.Points {
+		if p.XMLName.Space == d.XMLName.Space {
+			keep(1, p.Attrs, " lat lon hae ce le ")
+		}
+	}
+	return out
+}
+
 // checkRoundTrip holds the parser law for one input and says which branch it took.
 func checkRoundTrip(t *testing.T, doc []byte) string {
 	t.Helper()
@@ -252,6 +343,9 @@ func checkRoundTrip(t *testing.T, doc []byte) string {
 	if !reflect.DeepEqual(again, e) {
 		t.Errorf("round trip changed the event\nfrom %+v\nto   %+v", e, again)
 	}
+	if in, out := unknownAttrs(t, doc), unknownAttrs(t, out); !reflect.DeepEqual(in, out) {
+		t.Errorf("unknown attributes changed\nfrom %q\nto   %q", in, out)
+	}
 	if !bytes.Contains(doc, []byte(e.Detail)) {
 		t.Errorf("detail is not in the input: %q", e.Detail)
 	}
@@ -268,6 +362,7 @@ func checkRoundTrip(t *testing.T, doc []byte) string {
 
 var parseSeeds = []string{
 	decl + `<event ` + attrs + ` xmlns:x="urn:x" x:q="'">` + point + oddDetail + `</event>`,
+	`<event xmlns="urn:cot" ` + attrs + `><point xmlns:p="urn:p" p:lat="3" extra="4"` + strings.TrimPrefix(point, `<point`) + `<x:point/></event>`,
 	`<event ` + attrs + `>` + point + `</event>`,
 	`<event ` + attrs + `>` + point + `<detail/><detail/></event>`,
 	`<event ` + attrs + `>` + point + `<detail><a b="1" b="2"/></detail></event>`,

@@ -42,11 +42,12 @@ type Event struct {
 	Start   time.Time
 	Stale   time.Time
 
-	// Attrs holds the other attributes in the order received. Name.Space is the
-	// prefix as written, not a namespace URL.
+	// Attrs holds the event's other attributes in the order received. Name.Space
+	// is the prefix as written, not a namespace URL.
 	Attrs []xml.Attr
 
-	Point Point
+	Point      Point
+	PointAttrs []xml.Attr // the point's other attributes, held as Attrs is
 
 	// Detail is the whole detail element as received, or "" when there is none.
 	// Marshal writes it as it stands, so code that builds one must escape its text.
@@ -69,6 +70,7 @@ func Parse(doc []byte) (Event, error) {
 		depth, points, details  int
 		seenEvent, insideDetail bool
 		detailStart             int64
+		point, detail           xml.Name // in the event's own namespace
 	)
 	for {
 		start := dec.InputOffset()
@@ -79,16 +81,17 @@ func Parse(doc []byte) (Event, error) {
 		if err != nil {
 			return Event{}, fmt.Errorf("cot: %w", err)
 		}
+		if _, isStart := tok.(xml.StartElement); depth == 0 && !isStart {
+			if err := checkOutside(tok, doc[start:dec.InputOffset()], seenEvent); err != nil {
+				return Event{}, err
+			}
+		}
 		switch t := tok.(type) {
 		case xml.Directive:
 			return Event{}, errors.New("cot: XML directive not allowed")
 		case xml.ProcInst:
 			if seenEvent && strings.EqualFold(t.Target, "xml") {
 				return Event{}, errors.New("cot: XML declaration after the start of the event")
-			}
-		case xml.CharData:
-			if depth == 0 && len(bytes.TrimSpace(t)) > 0 {
-				return Event{}, errors.New("cot: text outside the event")
 			}
 		case xml.StartElement:
 			if depth == 0 && seenEvent {
@@ -103,11 +106,13 @@ func Parse(doc []byte) (Event, error) {
 			switch {
 			case depth == 1:
 				seenEvent = true
-				err = e.readHeader(t.Name.Local, doc[start:])
-			case depth == 2 && t.Name.Local == "point":
+				point = xml.Name{Space: t.Name.Space, Local: "point"}
+				detail = xml.Name{Space: t.Name.Space, Local: "detail"}
+				err = e.readHeader(doc[start:])
+			case depth == 2 && t.Name == point:
 				points++
-				e.Point, err = readPoint(t.Attr)
-			case depth == 2 && t.Name.Local == "detail":
+				err = e.readPoint(doc[start:])
+			case depth == 2 && t.Name == detail:
 				details++
 				insideDetail, detailStart = true, start
 			}
@@ -126,6 +131,19 @@ func Parse(doc []byte) (Event, error) {
 		return Event{}, err
 	}
 	return e, nil
+}
+
+// checkOutside allows only a prolog before the event and only whitespace after
+// it. It looks at the raw bytes: CDATA and character references that stand for
+// whitespace are legal only inside an element.
+func checkOutside(tok xml.Token, raw []byte, afterEvent bool) error {
+	if _, isText := tok.(xml.CharData); !isText && !afterEvent {
+		return nil
+	}
+	if len(bytes.Trim(raw, " \t\r\n")) > 0 {
+		return errors.New("cot: content outside the event")
+	}
+	return nil
 }
 
 func checkWhole(e Event, seenEvent bool, points, details int) error {
@@ -156,34 +174,40 @@ func checkRepeated(el xml.StartElement) error {
 	return nil
 }
 
-// readHeader fills in the event's attributes from doc, which starts at its start
-// tag. It reads the tag again raw, because Decoder.Token replaces the prefixes
-// that Marshal has to write back.
-func (e *Event) readHeader(root string, doc []byte) error {
-	if root != "event" {
-		return fmt.Errorf("cot: root element is %s, want event", root)
-	}
+// readTag reads the start tag that doc begins with, sets each attribute named in
+// known, and returns the tag's name and its other attributes. It reads the tag
+// again raw, because Decoder.Token replaces the prefixes that Marshal writes back.
+func readTag(doc []byte, known map[string]*string) (name xml.Name, others []xml.Attr, err error) {
 	tok, err := xml.NewDecoder(bytes.NewReader(doc)).RawToken()
 	if err != nil {
-		return fmt.Errorf("cot: %w", err)
+		return xml.Name{}, nil, fmt.Errorf("cot: %w", err)
 	}
-	var at, start, stale string
-	known := map[xml.Name]*string{
-		{Local: "version"}: &e.Version,
-		{Local: "uid"}:     &e.UID,
-		{Local: "type"}:    &e.Type,
-		{Local: "how"}:     &e.How,
-		{Local: "time"}:    &at,
-		{Local: "start"}:   &start,
-		{Local: "stale"}:   &stale,
-	}
-	for _, a := range tok.(xml.StartElement).Attr {
-		if dst := known[a.Name]; dst != nil {
+	tag := tok.(xml.StartElement)
+	for _, a := range tag.Attr {
+		if dst := known[a.Name.Local]; dst != nil && a.Name.Space == "" {
 			*dst = a.Value
 		} else {
-			e.Attrs = append(e.Attrs, a)
+			others = append(others, a)
 		}
 	}
+	return tag.Name, others, nil
+}
+
+// readHeader fills in the event's attributes from doc, which starts at its start
+// tag.
+func (e *Event) readHeader(doc []byte) error {
+	var at, start, stale string
+	name, others, err := readTag(doc, map[string]*string{
+		"version": &e.Version, "uid": &e.UID, "type": &e.Type, "how": &e.How,
+		"time": &at, "start": &start, "stale": &stale,
+	})
+	if err != nil {
+		return err
+	}
+	if name != (xml.Name{Local: "event"}) {
+		return fmt.Errorf("cot: root element is %s, want event", written(name))
+	}
+	e.Attrs = others
 	e.Version = cmp.Or(e.Version, defaultVersion)
 	for _, f := range []struct{ name, value string }{{"uid", e.UID}, {"type", e.Type}, {"how", e.How}} {
 		if strings.TrimSpace(f.value) == "" {
@@ -207,39 +231,48 @@ func (e *Event) readHeader(root string, doc []byte) error {
 	return nil
 }
 
-func readPoint(attrs []xml.Attr) (Point, error) {
-	var p Point
+// readPoint fills in the point from doc, which starts at its start tag.
+func (e *Event) readPoint(doc []byte) error {
+	var lat, lon, hae, ce, le string
+	_, others, err := readTag(doc, map[string]*string{"lat": &lat, "lon": &lon, "hae": &hae, "ce": &ce, "le": &le})
+	if err != nil {
+		return err
+	}
+	e.PointAttrs = others
 	for _, f := range []struct {
-		name  string
-		limit float64
-		dst   *float64
+		name, text string
+		limit      float64
+		dst        *float64
 	}{
-		{"lat", 90, &p.Lat},
-		{"lon", 180, &p.Lon},
-		{"hae", math.MaxFloat64, &p.HAE},
-		{"ce", math.MaxFloat64, &p.CE},
-		{"le", math.MaxFloat64, &p.LE},
+		{"lat", lat, 90, &e.Point.Lat},
+		{"lon", lon, 180, &e.Point.Lon},
+		{"hae", hae, math.MaxFloat64, &e.Point.HAE},
+		{"ce", ce, math.MaxFloat64, &e.Point.CE},
+		{"le", le, math.MaxFloat64, &e.Point.LE},
 	} {
-		text, found := "", false
-		for _, a := range attrs {
-			if a.Name == (xml.Name{Local: f.name}) {
-				text, found = a.Value, true
-			}
+		text := strings.TrimSpace(f.text)
+		if text == "" {
+			return fmt.Errorf("cot: point %s is missing or blank", f.name)
 		}
-		if !found {
-			return Point{}, fmt.Errorf("cot: point %s is missing", f.name)
-		}
-		v, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		v, err := strconv.ParseFloat(text, 64)
 		if err != nil {
-			return Point{}, fmt.Errorf("cot: point %s: %w", f.name, err)
+			return fmt.Errorf("cot: point %s: %w", f.name, err)
 		}
 		// Written so that NaN fails too.
 		if !(math.Abs(v) <= f.limit) {
-			return Point{}, fmt.Errorf("cot: point %s is out of range", f.name)
+			return fmt.Errorf("cot: point %s is out of range", f.name)
 		}
 		*f.dst = v
 	}
-	return p, nil
+	return nil
+}
+
+// written returns a raw name as it stands in the document.
+func written(n xml.Name) string {
+	if n.Space == "" {
+		return n.Local
+	}
+	return n.Space + ":" + n.Local
 }
 
 // Marshal returns the event as one document for a TAK stream: an XML
@@ -264,11 +297,7 @@ func (e Event) Marshal() ([]byte, error) {
 	attr("start", e.Start.UTC().Format(timeLayout))
 	attr("stale", e.Stale.UTC().Format(timeLayout))
 	for _, a := range e.Attrs {
-		name := a.Name.Local
-		if a.Name.Space != "" {
-			name = a.Name.Space + ":" + name
-		}
-		attr(name, a.Value)
+		attr(written(a.Name), a.Value)
 	}
 	b.WriteString("><point")
 	num("lat", e.Point.Lat)
@@ -276,6 +305,9 @@ func (e Event) Marshal() ([]byte, error) {
 	num("hae", e.Point.HAE)
 	num("ce", e.Point.CE)
 	num("le", e.Point.LE)
+	for _, a := range e.PointAttrs {
+		attr(written(a.Name), a.Value)
+	}
 	b.WriteString("/>" + e.Detail + endTag)
 	if b.Len() > MaxEventBytes {
 		return nil, ErrTooLarge
