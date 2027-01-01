@@ -12,7 +12,7 @@ Touches no path `scripts/gate-files.sh` matches.
 - [x] 2.3 Call `join` and `leave` from `converse` (premise: `takstream.go:236-248`). Accept: over real TLS, a position reaches the other clients and not its sender, a ping is answered to its sender only, and chat to a client that has disconnected comes back as `b-t-f-s`; the `shortcut:` is gone.
 - [x] 2.4 Reference model over generated histories, and a concurrent test (premise: design, Risks). Accept: as the design says, under `-race`, and a mutant of each routing rule is detected.
 - [x] 2.5 `README.md` *Status* and the `AGENTS.md` status line (premise: `README.md:9` and `AGENTS.md:9` say nothing is routed and that ATAK reconnects in a loop). Accept: both say what works, what #12 still adds, and how names, same names and failed chat behave; `task ateam:doctor` green.
-- [ ] 2.6 `task verify` green on a clean tree; `ateam mutate` results recorded on the pull request.
+- [x] 2.6 `task verify` green on a clean tree; `ateam mutate` results recorded on the pull request.
 
 ## 3. Close
 
