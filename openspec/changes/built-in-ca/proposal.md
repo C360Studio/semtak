@@ -1,5 +1,6 @@
 # Proposal: built-in-ca
 Approved-by:
+Judged-by: codex (gpt-6.3-astra, medium) sha256:8659541144f9
 
 ## Track
 
