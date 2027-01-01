@@ -1,5 +1,5 @@
 # Proposal: gate-files-check
-Approved-by:
+Approved-by: Coby Leuschke (2027-01-01) sha256:3b135e689926
 
 ## Track
 
