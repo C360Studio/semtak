@@ -16,7 +16,10 @@ Touches no path `scripts/gate-files.sh` matches.
 - [x] 2.7 `semtak package`, D7 and D8 (premise: `cmd/semtak/main.go:45`; `internal/ca/issue.go:149`; `internal/ca/user_command.go:134`). Accept: the built binary writes each package; the output warns of the private key and gives the cancel command with the serial, and prints the serial and end date; the help marks each layout untested with its basis; a missing or unknown `-client`, a missing, repeated, IPv6 or malformed `-host`, a port of 0 and 65536, and a missing or second user exit 2 and write nothing; flags work before and after the user.
 - [x] 2.8 `README.md`: one section after *Client certificates* (premise: `README.md:60`, `:67`). Accept: it says to renew before packaging for a second device, to compare the package's serial with the renewal's and not to distribute the file if they differ, that the file holds a private key, and that the layouts are untested.
 - [x] 2.9 `task verify` green on a clean tree; `ateam mutate` results, and `unzip -t`, `xmllint --noout` and `openssl pkcs12 -legacy` on the built binary's packages, recorded on the pull request.
+- [x] 2.10 Review round 1: refuse an identity whose key does not belong to its certificate, or whose certificate this authority did not issue (premise: `internal/ca/package.go` `readCredentials`). Accept: each is refused naming the identity, with an older usable certificate present; a whole folder of another authority still names the trust store.
+- [x] 2.11 Review round 1: print every command with the authority's path, quoted (premise: `internal/ca/store.go` `commandLine`). Accept: a printed cancel or renewal, pasted in a shell in another directory, acts on the authority that printed it, also with spaces and quotes in its path.
+- [x] 2.12 Review round 1: refuse IPv6 addresses by their written form (premise: `internal/ca/package_command.go` `PackageMain`). Accept: mapped dotted, mapped hexadecimal and zoned forms exit 2 with the IPv6 reason and write nothing.
 
 ## 3. Close
 
-- [ ] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
+- [x] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
