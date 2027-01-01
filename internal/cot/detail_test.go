@@ -1,9 +1,11 @@
 package cot
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -201,6 +203,8 @@ func TestWithoutMarti(t *testing.T) {
 		"split between ]":      {plain, `<detail>]<marti/>]></detail>`, `<detail>] ]></detail>`},
 		"two together":         {plain, `<detail>]]<marti/><marti/>></detail>`, `<detail>]] ></detail>`},
 		"two cuts":             {plain, `<detail>]<marti/>]<marti/>></detail>`, `<detail>]] ></detail>`},
+		"between CR and LF":    {plain, "<detail>\r<marti/>\n</detail>", "<detail>\r\n</detail>"},
+		"two in a CRLF":        {plain, "<detail>\r<marti/><marti/>\n</detail>", "<detail>\r\n</detail>"},
 		"CDATA before the cut": {plain, `<detail><![CDATA[]]]]><marti/>></detail>`, `<detail><![CDATA[]]]]>></detail>`},
 	} {
 		got := parsed(t, c.start+c.detail).WithoutMarti()
@@ -214,62 +218,107 @@ func TestWithoutMarti(t *testing.T) {
 	}
 }
 
+// joined finds the text "]]>" with any number of cuts inside it, each a NUL,
+// which no XML document contains.
+var joined = regexp.MustCompile("\\](\x00*)\\](\x00*)>")
+
+// cutByHand is the reference for WithoutMarti: the raw detail with a NUL in place
+// of each marti, then one space at the last NUL inside each "]]>", then no NULs.
+func cutByHand(t *testing.T, e Event) (want string, martis, spaces int) {
+	t.Helper()
+	if e.Detail == "" {
+		return "", 0, 0
+	}
+	var open bytes.Buffer
+	open.WriteString("<event")
+	writeAttrs(&open, e.Attrs)
+	open.WriteString(">")
+	doc := open.String() + e.Detail
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	var detail xml.Name
+	for detail.Local == "" {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if el, ok := tok.(xml.StartElement); ok && el.Name.Local != "event" {
+			detail = el.Name
+		}
+	}
+	from := open.Len()
+	for {
+		at := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ended := tok.(xml.EndElement); ended {
+			break
+		}
+		if el, ok := tok.(xml.StartElement); ok {
+			if err := dec.Skip(); err != nil {
+				t.Fatal(err)
+			}
+			if el.Name == (xml.Name{Space: detail.Space, Local: "marti"}) {
+				want += doc[from:at] + "\x00"
+				from = int(dec.InputOffset())
+				martis++
+			}
+		}
+	}
+	want = joined.ReplaceAllStringFunc(want+doc[from:], func(s string) string {
+		last := strings.LastIndexByte(s, 0)
+		if last < 0 {
+			return s
+		}
+		spaces++
+		return s[:last] + " " + s[last+1:]
+	})
+	return strings.ReplaceAll(want, "\x00", ""), martis, spaces
+}
+
+// children returns the detail's children apart from marti, and false for an
+// event too large to write, whose detail is not read back.
+func children(t *testing.T, e Event) (others []element, ok bool) {
+	t.Helper()
+	doc, err := Event{Attrs: e.Attrs, Detail: e.Detail}.Marshal()
+	if err != nil {
+		return nil, false
+	}
+	var root element
+	if err := xml.Unmarshal(doc, &root); err != nil {
+		t.Fatalf("%v: %q", err, e.Detail)
+	}
+	for _, d := range root.Children {
+		if d.XMLName.Local != "detail" {
+			continue
+		}
+		for _, c := range d.Children {
+			if c.XMLName != (xml.Name{Space: d.XMLName.Space, Local: "marti"}) {
+				others = append(others, c)
+			}
+		}
+	}
+	return others, true
+}
+
 // checkWithoutMarti holds the removal law for one parsed event and says what
-// happened to its detail.
+// happened to its detail. The detail's own text is compared as raw bytes:
+// decoded, "\r" and "\n" are two line ends and "\r\n" is one.
 func checkWithoutMarti(t *testing.T, e Event) string {
 	t.Helper()
-	// split returns the detail's own text, and its children apart from marti.
-	split := func(e Event) (text string, others []element, martis int) {
-		if e.Detail == "" {
-			return "", nil, 0
-		}
-		doc, err := Event{Attrs: e.Attrs, Detail: e.Detail}.Marshal()
-		if err != nil {
-			return "", nil, -1 // too large to read back here
-		}
-		var root element
-		if err := xml.Unmarshal(doc, &root); err != nil {
-			t.Fatalf("%v: %q", err, e.Detail)
-		}
-		for _, d := range root.Children {
-			if d.XMLName.Local != "detail" {
-				continue
-			}
-			for _, c := range d.Children {
-				if c.XMLName == (xml.Name{Space: d.XMLName.Space, Local: "marti"}) {
-					martis++
-				} else {
-					others = append(others, c)
-				}
-			}
-			text = d.Text
-		}
-		return text, others, martis
-	}
 	got := e.WithoutMarti()
+	want, martis, spaces := cutByHand(t, e)
+	if got.Detail != want {
+		t.Errorf("%q became %q, want %q", e.Detail, got.Detail, want)
+	}
 	if dests := got.Dests(); len(dests) != 0 {
 		t.Errorf("still addressed to %+v: %q", dests, got.Detail)
 	}
-	wasText, wasOthers, removed := split(e)
-	gotText, gotOthers, left := split(got)
-	if removed < 0 || left < 0 {
-		return "oversized"
-	}
-	if left != 0 || !reflect.DeepEqual(wasOthers, gotOthers) {
-		t.Errorf("%d marti left, other children %+v, want %+v", left, gotOthers, wasOthers)
-	}
-	outcome := "removed"
-	switch {
-	case removed == 0:
-		outcome = "unchanged"
-		if got.Detail != e.Detail {
-			t.Errorf("%q became %q without a marti", e.Detail, got.Detail)
-		}
-	case gotText != wasText:
-		outcome = "spaced"
-		if strings.ReplaceAll(gotText, " ", "") != strings.ReplaceAll(wasText, " ", "") || !strings.Contains(wasText, "]]>") {
-			t.Errorf("text %q became %q", wasText, gotText)
-		}
+	before, ok := children(t, e)
+	after, alsoOK := children(t, got)
+	if ok && alsoOK && !reflect.DeepEqual(before, after) {
+		t.Errorf("other children %+v, want %+v", after, before)
 	}
 	got.UID = "U" // keeps every size but the detail's small
 	out, err := got.Marshal()
@@ -280,7 +329,13 @@ func checkWithoutMarti(t *testing.T, e Event) string {
 	if err != nil || !reflect.DeepEqual(again, got) {
 		t.Errorf("%v: written %+v, read back %+v", err, got, again)
 	}
-	return outcome
+	switch {
+	case spaces > 0:
+		return "spaced"
+	case martis > 0:
+		return "removed"
+	}
+	return "unchanged"
 }
 
 // spec: message-routing / Forwarded content

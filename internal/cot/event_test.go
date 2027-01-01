@@ -471,6 +471,7 @@ var parseSeeds = []string{
 	`<event ` + attrs + `>` + point + `<detail><![CDATA[</event>]]></detail></event>`,
 	`<event ` + attrs + `>` + point + `<detail>]<marti/>]<marti><dest uid="U"/></marti>><a>t</a></detail></event>`,
 	`<event ` + attrs + `>` + point + `<detail>]<marti/>x</detail></event>`,
+	"<event " + attrs + ">" + point + "<detail>\r<marti/>\n</detail></event>",
 	`<event ` + attrs + `>` + point + `<detail>` + strings.Repeat("x", 65536) + `</detail></event>`,
 }
 

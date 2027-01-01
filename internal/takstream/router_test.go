@@ -440,11 +440,12 @@ func TestConcurrentSendersKeepOrder(t *testing.T) {
 	const senders, each = 8, 100
 	b := newBench(t)
 	watching := []*Client{b.client(), b.client()}
-	var sending sync.WaitGroup
 	var clients []*Client
-	for s := range senders {
-		c := b.client()
-		clients = append(clients, c)
+	for range senders { // all before the first send, which each must receive
+		clients = append(clients, b.client())
+	}
+	var sending sync.WaitGroup
+	for s, c := range clients {
 		sending.Go(func() {
 			for i := range each {
 				e, err := cot.Parse([]byte(report(fmt.Sprint(s), "S").document(s*each + i)))
