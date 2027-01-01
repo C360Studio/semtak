@@ -16,6 +16,12 @@
 - **WHEN** `semtak user add alice` or `semtak user add Alice` runs
 - **THEN** it exits non-zero and every file is unchanged
 
+#### Scenario: Two names added at once
+
+- **GIVEN** an authority on any disk, with no user `alice` in any spelling
+- **WHEN** `semtak user add Alice` and `semtak user add alice` run at the same time
+- **THEN** exactly one succeeds, and its user is complete
+
 ### Requirement: Client certificate storage
 
 Each certificate SHALL be kept with its files in a new directory only the owner can enter, in files only the owner can read, and published in one step. When a command fails before that step completes, it SHALL add no user and no certificate. If only the directory sync after it fails, the certificate SHALL stay, and the command SHALL exit non-zero and say that it exists but may not survive a power cut.
@@ -48,6 +54,12 @@ Each certificate SHALL be kept with its files in a new directory only the owner 
 - **WHEN** `semtak user renew bob` runs
 - **THEN** it exits non-zero and there is no user `bob`
 
+#### Scenario: Other capitals
+
+- **GIVEN** a user `Alice`
+- **WHEN** `semtak user renew alice` or `semtak user cancel alice` runs
+- **THEN** each exits non-zero and every file is unchanged, also on a disk that ignores case
+
 #### Scenario: All certificates cancelled
 
 - **GIVEN** a user `alice` whose every certificate is cancelled
@@ -56,7 +68,7 @@ Each certificate SHALL be kept with its files in a new directory only the owner 
 
 ### Requirement: Client certificate cancellation
 
-`semtak user cancel <name>` SHALL cancel every certificate of that user, or with `-serial` only the one named, permanently. Each certificate SHALL change in one step that needs no readable certificate. It SHALL report success only once the change is synced to disk, SHALL name each certificate it could not cancel and exit non-zero, and SHALL finish the work when run again. An unknown user or serial SHALL be refused, changing nothing.
+`semtak user cancel <name>` SHALL cancel every certificate of that user, or with `-serial` only the one named, permanently. Each certificate SHALL change in one step that needs no readable certificate. It SHALL report success only once the change is synced to disk, SHALL name each certificate it could not cancel and exit non-zero, and SHALL finish the work when run again. An unknown user or serial SHALL be refused, changing nothing; the name SHALL match as spelled.
 
 #### Scenario: Lost phone
 
@@ -110,13 +122,19 @@ A user name SHALL be 1 to 64 ASCII letters, digits, dots, hyphens and underscore
 
 ### Requirement: TAK client files
 
-Unless `-pem` is given, `semtak user add` and `semtak user renew` SHALL write two PKCS#12 files with the password `atakatak`: an identity holding the client certificate and its key and no other certificate, and a trust store holding exactly the root and issuing certificates and no key. Both SHALL use the legacy algorithms recorded in `docs/protocol/tls-and-pkcs12.md`. The command SHALL say that the identity file holds a private key that its password does not protect.
+Unless `-pem` is given, `semtak user add` and `semtak user renew` SHALL write two PKCS#12 files with the password `atakatak`: an identity, `client-<name>.p12`, holding the client certificate and its key and no other certificate, and a trust store, `truststore.p12`, holding exactly the root and issuing certificates and no key. Both SHALL use the legacy algorithms recorded in `docs/protocol/tls-and-pkcs12.md`. The command SHALL say that the password does not protect the identity's private key.
 
 #### Scenario: Files read back
 
 - **GIVEN** the two files written for `alice`
 - **WHEN** each is decoded with the password
 - **THEN** the identity gives one certificate and its matching key, and that certificate verifies using only the certificates in the trust store
+
+#### Scenario: User named after the trust store
+
+- **GIVEN** an authority
+- **WHEN** `semtak user add truststore` runs
+- **THEN** `client-truststore.p12` decodes as the identity and `truststore.p12` as the trust store
 
 ### Requirement: PEM client files
 
@@ -130,13 +148,19 @@ With `-pem`, `semtak user add` and `semtak user renew` SHALL write the client ce
 
 ### Requirement: User list
 
-`semtak user list` SHALL print each certificate issued to a user with the user name, serial number and end date, newest first within a user, and mark those that are cancelled or have ended. A record it cannot read SHALL be named, with a non-zero exit, and SHALL NOT hide the others.
+`semtak user list` SHALL print each certificate issued to a user with the user name, serial number and end date, by descending start date within a user and then by descending serial number, and mark those that are cancelled or have ended. A record it cannot read SHALL be named, with a non-zero exit, and SHALL NOT hide the others.
 
 #### Scenario: Renewed user
 
 - **GIVEN** a user with an ended certificate and a renewed one
 - **WHEN** `semtak user list` runs
 - **THEN** both are shown with their serials and end dates, and only the first is marked as ended
+
+#### Scenario: Equal start dates
+
+- **GIVEN** a user with two certificates issued within the same second
+- **WHEN** `semtak user list` runs
+- **THEN** the one with the numerically higher serial is shown first
 
 #### Scenario: Cancelled certificate
 
