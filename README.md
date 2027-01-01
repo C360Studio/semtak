@@ -6,7 +6,26 @@ SemTak is a small field server: one binary on one box, for tens of ATAK, iTAK an
 
 ## Status
 
-Nothing is implemented yet. The repository holds the agent harness, the build and CI gates, and a `semtak version` command. No TAK client can connect to it.
+The host runs and nothing else: `semtak run` starts SemEngine and its message store in one process. No TAK protocol is implemented yet, so no TAK client can connect to it.
+
+## Run it
+
+Linux and macOS only for now.
+
+```bash
+semtak validate -config semtak.json   # check a configuration; starts nothing
+semtak run -config semtak.json        # serve until SIGINT or SIGTERM
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-config` | A SemEngine configuration file. Without it, built-in settings apply ([`internal/host/default.json`](internal/host/default.json)). The file's settings apply at every start; there is no need to raise its `version`. |
+| `-data-dir` | Where the built-in NATS server keeps its store (default `.semtak`). One `semtak` at a time can use it. |
+| `-nats-url` | Use your own NATS server, with JetStream, instead of the built-in one. |
+
+`http://127.0.0.1:8070/readyz` answers 200 once everything has started. Set `http_host` and `http_port` in the file to move it.
+
+**Power loss.** The built-in server forces every write to disk before it confirms it (`sync_interval: always` in NATS terms). A field box loses power without warning, and with the NATS default a power cut can lose confirmed writes and leave the graph wrong with no sign. The price is slower writes, most of all on SD cards. On your own server, set this and `max_pending: 536870912` yourself; SemEngine's [power-loss page](https://github.com/C360Studio/semengine/blob/v0.1.0-beta.3/docs/power-loss.md) explains both.
 
 ## Why another TAK server
 
