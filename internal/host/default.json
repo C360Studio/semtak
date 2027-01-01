@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "platform": {"org": "c360", "id": "semtak", "type": "server"},
+  "services": {
+    "service-manager": {"enabled": true, "config": {"http_host": "127.0.0.1", "http_port": 8070}},
+    "metrics": {"enabled": false}
+  }
+}

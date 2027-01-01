@@ -46,3 +46,6 @@ go.work.sum
 # macOS Finder metadata, and the backups `ateam init --force` writes.
 .DS_Store
 *.ateam-backup-*
+
+# The default data directory of semtak run.
+.semtak/
