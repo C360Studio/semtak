@@ -187,3 +187,28 @@ func TestCertificateAuthorityCommands(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// spec: certificate-authority / Client certificate issue
+// spec: certificate-authority / Client certificate renewal
+// spec: certificate-authority / Client certificate cancellation
+// spec: certificate-authority / User list
+func TestUserCommands(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ca")
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"ca", "init", "-dir", dir}, 0, ""},
+		{[]string{"user", "add", "alice", "-dir", dir}, 0, "client-alice.p12"},
+		{[]string{"user", "renew", "alice", "-pem", "-dir", dir}, 0, "key.pem"},
+		{[]string{"user", "cancel", "alice", "-dir", dir}, 0, "Cancelled alice"},
+		{[]string{"user", "list", "-dir", dir}, 0, "cancelled"},
+		{[]string{"user", "remove"}, 2, "unknown command"},
+	} {
+		cmd, out := semtak(t, tc.args...)
+		if code := exitCode(t, cmd.Run()); code != tc.code || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%q: exit code %d, want %d with %q in:\n%s", tc.args, code, tc.code, tc.want, out)
+		}
+	}
+}

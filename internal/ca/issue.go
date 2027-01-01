@@ -122,6 +122,22 @@ func (i issuer) newServer(hosts []string, now time.Time) (issuer, error) {
 	return issuer{cert, key}, err
 }
 
+// newClient issues a client certificate whose common name is the user.
+func (i issuer) newClient(user string, now time.Time) (issuer, error) {
+	key, err := rsa.GenerateKey(rand.Reader, keyBits)
+	if err != nil {
+		return issuer{}, err
+	}
+	template := &x509.Certificate{
+		Subject:               pkix.Name{CommonName: user},
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+	}
+	cert, err := i.issue(template, key.Public(), leafDays, now)
+	return issuer{cert, key}, err
+}
+
 // A name whose last label is all digits is a mistyped address, not a name.
 var (
 	hostName     = regexp.MustCompile(`^([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$`)
