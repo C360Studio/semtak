@@ -17,5 +17,5 @@
 
 ## 3. Turn on and close
 
-- [ ] 3.1 Create the label `gate-change-approved`, add `Gate files` to ruleset 31036051 and mark the pull request ready (D4). Accept: reading the ruleset back shows three required checks, still strict, and nothing else changed.
-- [ ] 3.2 After the approving review record, archive this change in a document-only commit with its spec synced, hand off `holding`, and ask the owner for `gate-change-approved` on the live head last.
+- [x] 3.1 Create the label `gate-change-approved`, add `Gate files` to ruleset 31036051 and mark the pull request ready (D4). Accept: reading the ruleset back shows three required checks, still strict, and nothing else changed.
+- [x] 3.2 After the approving review record, archive this change in a document-only commit with its spec synced, hand off `holding`, and ask the owner for `gate-change-approved` on the live head last.
