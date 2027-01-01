@@ -74,6 +74,22 @@ A user name is 1 to 64 letters, digits, dots, hyphens and underscores, starting 
 
 Setup uses the box's clock. Check the dates it prints.
 
+### Files for ATAK, iTAK and WinTAK
+
+```bash
+semtak package alice -client atak -host 10.1.2.3   # writes alice-atak.zip here; or itak, wintak
+```
+
+One zip gives the app the authority to trust, the user's certificate and the connection settings. Copy it to the device and import it there as a data package. `-host` takes one name or IPv4 address; the apps' settings cannot hold an IPv6 address. `-port` is 8089 unless you change it.
+
+**The file holds the user's private key, and its password does not protect it.** Delete your copies once the device is connected. If one is lost, cancel the certificate with the command that `semtak package` printed.
+
+**No layout has been tried on a real device yet.** ATAK's follows what its own import code is recorded as accepting. iTAK's and WinTAK's are put together from other servers and guides that partly disagree.
+
+It uses the user's newest certificate that is not cancelled, is in date and was not made with `-pem`. If that one's files are missing or damaged, nothing is written and the message says what to do.
+
+**A second device** needs its own certificate, or you cannot cancel one without the other. Run `semtak user renew alice`, then `semtak package`, and compare the two serial numbers printed. If they differ, do not hand the file over: it holds another device's certificate.
+
 ## Why another TAK server
 
 The TAK servers we found in Go are under copyleft licences, and so are the protocol's reference implementations. The maintained community servers are Python and need a database, a message broker and a web server beside them. SemTak aims at the gap: permissive licence, one static binary, no external services.
