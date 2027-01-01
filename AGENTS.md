@@ -6,7 +6,7 @@ The single entry point for AI coding agents (Claude, Codex, Gemini, Antigravity)
 
 SemTak is an MIT-licensed, TAK-compatible server in Go, built on `github.com/c360studio/semengine`. It is a small field server, not a full TAK Server replacement: one binary on one box, for tens of ATAK, iTAK and WinTAK clients, next to BoxBotix `bbops`, whose TAK client connects to it like any other client. Part of Complete 360 Studio.
 
-**Status:** harness only. `cmd/semtak` prints its version and nothing else; no protocol code exists yet.
+**Status:** `cmd/semtak` prints its version and nothing else. `internal/cot` reads, writes and splits Cursor on Target events; nothing calls it yet.
 
 **Product boundary:** SemTak owns the TAK surface: the mutual-TLS CoT stream, message routing, the Marti HTTP API, certificate issue and enrollment, and data packages. SemEngine owns the process shell, the NATS bus and governed graph state. Client fan-out never waits on the graph. Work that belongs upstream is filed upstream (rule 4 below).
 
