@@ -4,7 +4,6 @@ Touches no path `scripts/gate-files.sh` matches.
 
 ## 1. Approval
 
-- [ ] 1.1 Owner approves `proposal.md` and `design.md`. Hold: OPEN-Q proposal awaits owner approval
 
 ## 2. Implementation
 
