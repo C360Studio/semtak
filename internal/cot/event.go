@@ -43,11 +43,13 @@ type Event struct {
 	Stale   time.Time
 
 	// Attrs holds the event's other attributes in the order received. Name.Space
-	// is the prefix as written, not a namespace URL.
+	// is the prefix as written, not a namespace URL. Namespace declarations are
+	// among them, and decide what the names in Detail mean.
 	Attrs []xml.Attr
 
-	Point      Point
-	PointAttrs []xml.Attr // the point's other attributes, held as Attrs is
+	Point       Point
+	PointPrefix string     // the prefix point was written with, normally none
+	PointAttrs  []xml.Attr // the point's other attributes, held as Attrs is
 
 	// Detail is the whole detail element as received, or "" when there is none.
 	// Marshal writes it as it stands, so code that builds one must escape its text.
@@ -234,11 +236,11 @@ func (e *Event) readHeader(doc []byte) error {
 // readPoint fills in the point from doc, which starts at its start tag.
 func (e *Event) readPoint(doc []byte) error {
 	var lat, lon, hae, ce, le string
-	_, others, err := readTag(doc, map[string]*string{"lat": &lat, "lon": &lon, "hae": &hae, "ce": &ce, "le": &le})
+	name, others, err := readTag(doc, map[string]*string{"lat": &lat, "lon": &lon, "hae": &hae, "ce": &ce, "le": &le})
 	if err != nil {
 		return err
 	}
-	e.PointAttrs = others
+	e.PointPrefix, e.PointAttrs = name.Space, others
 	for _, f := range []struct {
 		name, text string
 		limit      float64
@@ -281,11 +283,7 @@ func written(n xml.Name) string {
 // not from Parse must have finite numbers and a well-formed Detail.
 func (e Event) Marshal() ([]byte, error) {
 	var b bytes.Buffer
-	attr := func(name, value string) {
-		b.WriteString(" " + name + `="`)
-		_ = xml.EscapeText(&b, []byte(value)) // a Buffer write cannot fail
-		b.WriteByte('"')
-	}
+	attr := func(name, value string) { writeAttr(&b, name, value) }
 	num := func(name string, v float64) { attr(name, strconv.FormatFloat(v, 'f', -1, 64)) }
 
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n<event")
@@ -296,21 +294,29 @@ func (e Event) Marshal() ([]byte, error) {
 	attr("time", e.Time.UTC().Format(timeLayout))
 	attr("start", e.Start.UTC().Format(timeLayout))
 	attr("stale", e.Stale.UTC().Format(timeLayout))
-	for _, a := range e.Attrs {
-		attr(written(a.Name), a.Value)
-	}
-	b.WriteString("><point")
+	writeAttrs(&b, e.Attrs)
+	b.WriteString("><" + written(xml.Name{Space: e.PointPrefix, Local: "point"}))
 	num("lat", e.Point.Lat)
 	num("lon", e.Point.Lon)
 	num("hae", e.Point.HAE)
 	num("ce", e.Point.CE)
 	num("le", e.Point.LE)
-	for _, a := range e.PointAttrs {
-		attr(written(a.Name), a.Value)
-	}
+	writeAttrs(&b, e.PointAttrs)
 	b.WriteString("/>" + e.Detail + endTag)
 	if b.Len() > MaxEventBytes {
 		return nil, ErrTooLarge
 	}
 	return b.Bytes(), nil
+}
+
+func writeAttr(b *bytes.Buffer, name, value string) {
+	b.WriteString(" " + name + `="`)
+	_ = xml.EscapeText(b, []byte(value)) // a Buffer write cannot fail
+	b.WriteByte('"')
+}
+
+func writeAttrs(b *bytes.Buffer, attrs []xml.Attr) {
+	for _, a := range attrs {
+		writeAttr(b, written(a.Name), a.Value)
+	}
 }

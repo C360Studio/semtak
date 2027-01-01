@@ -1,6 +1,9 @@
 package cot
 
-import "encoding/xml"
+import (
+	"bytes"
+	"encoding/xml"
+)
 
 // Contact is the detail's contact element. TAK Server takes an event with a uid,
 // a callsign and an endpoint as its sender's own position report.
@@ -62,14 +65,23 @@ func (n node) attr(local string) string {
 	return ""
 }
 
-// detail reads Detail. Parse has already refused one that cannot be read, so an
-// error means a hand-built one and reads as empty.
+// detail reads Detail inside an event start tag that carries Attrs, so that the
+// namespace declarations made there apply as they did in the document. Parse has
+// already refused a detail that cannot be read, so an error means a hand-built
+// one and reads as empty.
 func (e Event) detail() node {
-	var n node
-	if xml.Unmarshal([]byte(e.Detail), &n) != nil {
+	var b bytes.Buffer
+	b.WriteString("<event")
+	writeAttrs(&b, e.Attrs)
+	b.WriteString(">" + e.Detail + endTag)
+	var event node
+	if xml.Unmarshal(b.Bytes(), &event) != nil {
 		return node{}
 	}
-	return n
+	if found := event.named("detail"); len(found) > 0 {
+		return found[0]
+	}
+	return node{}
 }
 
 // child returns the first child of detail with the given name.

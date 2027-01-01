@@ -218,6 +218,27 @@ func TestUnknownPointAttributesAreKept(t *testing.T) {
 	}
 }
 
+// The point keeps its written name, because its own declarations can change what
+// an unprefixed one means.
+//
+// spec: cot-codec / Event writing
+func TestPrefixedPointIsWrittenAsReceived(t *testing.T) {
+	e, err := Parse([]byte(prefixedPoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `><c:point lat="1.5" lon="-2.25" hae="9999999" ce="10" le="9999999" xmlns="urn:other"/></event>`) {
+		t.Errorf("point rewritten: %s", out)
+	}
+	if again, err := Parse(out); err != nil || !reflect.DeepEqual(again, e) {
+		t.Errorf("reparse: %v\n%+v\n%+v", err, again, e)
+	}
+}
+
 // An element of another namespace is not the event's own point or detail.
 //
 // spec: cot-codec / Event parsing
@@ -315,6 +336,74 @@ func unknownAttrs(t *testing.T, doc []byte) [2][]xml.Attr {
 	return out
 }
 
+// element is any element with its names resolved.
+type element struct {
+	XMLName  xml.Name
+	Attrs    []xml.Attr `xml:",any,attr"`
+	Children []element  `xml:",any"`
+}
+
+// valuesInPlace follows a path of names down from the event, in the event's
+// namespace, and lists one attribute of what it finds. It reads the whole
+// document, so every declaration is in scope where it was written.
+func valuesInPlace(t *testing.T, doc []byte, attr string, path ...string) []string {
+	t.Helper()
+	var root element
+	if err := xml.Unmarshal(doc, &root); err != nil {
+		t.Fatal(err)
+	}
+	level := []element{root}
+	for _, name := range path {
+		var next []element
+		for _, el := range level {
+			for _, c := range el.Children {
+				if c.XMLName.Local == name && c.XMLName.Space == root.XMLName.Space {
+					next = append(next, c)
+				}
+			}
+		}
+		level = next
+	}
+	var out []string
+	for _, el := range level {
+		v := ""
+		for _, a := range el.Attrs {
+			if a.Name.Local == attr && a.Name.Space == "" {
+				v = a.Value
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func checkAccessors(t *testing.T, doc []byte, e Event) {
+	t.Helper()
+	var uids []string
+	for _, d := range e.Dests() {
+		uids = append(uids, d.UID)
+	}
+	if want := valuesInPlace(t, doc, "uid", "detail", "marti", "dest"); !reflect.DeepEqual(uids, want) {
+		t.Errorf("dest uids %q, want %q", uids, want)
+	}
+	contact, hasContact := e.Contact()
+	group, hasGroup := e.Group()
+	takv, hasTakv := e.Takv()
+	for _, c := range []struct {
+		element, attr, got string
+		ok                 bool
+	}{
+		{"contact", "callsign", contact.Callsign, hasContact},
+		{"__group", "name", group.Name, hasGroup},
+		{"takv", "os", takv.OS, hasTakv},
+	} {
+		want := valuesInPlace(t, doc, c.attr, "detail", c.element)
+		if c.ok != (len(want) > 0) || c.ok && c.got != want[0] {
+			t.Errorf("%s: got %q %t, want %q", c.element, c.got, c.ok, want)
+		}
+	}
+}
+
 // checkRoundTrip holds the parser law for one input and says which branch it took.
 func checkRoundTrip(t *testing.T, doc []byte) string {
 	t.Helper()
@@ -322,6 +411,7 @@ func checkRoundTrip(t *testing.T, doc []byte) string {
 	if err != nil {
 		return "refused"
 	}
+	checkAccessors(t, doc, e)
 	out, err := e.Marshal()
 	if errors.Is(err, ErrTooLarge) {
 		// Escaping makes a byte at most five, so a small input cannot get here.
@@ -360,7 +450,17 @@ func checkRoundTrip(t *testing.T, doc []byte) string {
 	return "accepted"
 }
 
+const (
+	aliasedEvent  = `<event xmlns="urn:cot" xmlns:c="urn:cot" ` + attrs + `>`
+	prefixedPoint = aliasedEvent + `<c:point xmlns="urn:other" lat="1.5" lon="-2.25" hae="9999999" ce="10" le="9999999"/></event>`
+)
+
 var parseSeeds = []string{
+	prefixedPoint,
+	aliasedEvent + point + `<detail><marti><dest xmlns="" uid="other"/><dest uid="ours"/></marti></detail></event>`,
+	aliasedEvent + point + `<detail><c:marti><c:dest uid="ours"/></c:marti><c:contact callsign="A"/></detail></event>`,
+	aliasedEvent + point + `<c:detail xmlns="urn:x"><contact callsign="B"/><c:contact callsign="A"/></c:detail></event>`,
+	`<event xmlns:c="" ` + attrs + `><c:point` + strings.TrimPrefix(point, `<point`) + `<c:detail><c:contact callsign="A"/></c:detail></event>`,
 	decl + `<event ` + attrs + ` xmlns:x="urn:x" x:q="'">` + point + oddDetail + `</event>`,
 	`<event xmlns="urn:cot" ` + attrs + `><point xmlns:p="urn:p" p:lat="3" extra="4"` + strings.TrimPrefix(point, `<point`) + `<x:point/></event>`,
 	`<event ` + attrs + `>` + point + `</event>`,

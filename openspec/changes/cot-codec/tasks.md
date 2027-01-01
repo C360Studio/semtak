@@ -20,6 +20,11 @@ No task changes a gate file: none exists on `main` at `e2a9c1b`, and no path bel
 - [x] 2.8 `Parse` refuses anything but literal XML whitespace after the event. Accept: a comment, processing instruction, CDATA section or character reference there is refused.
 - [x] 2.9 Unknown `point` attributes are kept. Accept: they are in the written document, prefixes and namespace declarations included, and the fuzz law compares them with the input.
 
+### Review round 2 ([record](https://github.com/C360Studio/semtak/pull/18#issuecomment-8290835587))
+
+- [x] 2.10 The accessors read `detail` under the event's own namespace declarations. Accept: for all four, through `Parse`, an inherited alias, a local override and a default reset each select only the values in the event's namespace, and the fuzz law compares them with a reading of the whole document.
+- [x] 2.11 `point` is written with the prefix it came with. Accept: a prefixed point that declares its own default namespace is written and parses to an equal event, and is a fuzz seed.
+
 ## 3. Close
 
 - [ ] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.

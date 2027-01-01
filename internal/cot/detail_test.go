@@ -50,12 +50,66 @@ func TestDetailAccessAbsent(t *testing.T) {
 	}
 }
 
+// parsed returns the event whose document goes on with rest after the required
+// attributes of its start tag.
+func parsed(t *testing.T, rest string) Event {
+	t.Helper()
+	e, err := Parse([]byte(`<event ` + attrs + rest + `</event>`))
+	if err != nil {
+		t.Fatalf("%v: %s", err, rest)
+	}
+	return e
+}
+
+// Names in detail depend on declarations made on event, which Detail's own bytes
+// do not show. Each case has one value in the event's namespace, "ours".
+//
+// spec: cot-codec / Detail access
+func TestDetailAccessInheritsNamespaces(t *testing.T) {
+	const aliased = ` xmlns="urn:cot" xmlns:c="urn:cot">` + point
+	// all gives each element the same attributes, so one value marks its origin.
+	all := func(prefix, attr, value string) string {
+		v := attr + ` callsign="` + value + `" name="` + value + `" os="` + value + `" uid="` + value + `"/>`
+		return `<` + prefix + `contact` + v + `<` + prefix + `__group` + v + `<` + prefix + `takv` + v +
+			`<` + prefix + `marti><` + prefix + `dest` + v + `</` + prefix + `marti>`
+	}
+	marti := func(dests string) string { return `<marti>` + dests + `</marti>` }
+	for name, c := range map[string]struct {
+		rest      string
+		destsOnly bool
+	}{
+		"inherited alias":                {aliased + `<detail>` + all("c:", "", "ours") + `</detail>`, false},
+		"aliased detail":                 {aliased + `<c:detail>` + all("", "", "ours") + `</c:detail>`, false},
+		"default reset on an element":    {aliased + `<detail>` + all("", ` xmlns=""`, "theirs") + all("", "", "ours") + `</detail>`, false},
+		"default override on an element": {aliased + `<detail>` + all("", ` xmlns="urn:x"`, "theirs") + all("", "", "ours") + `</detail>`, false},
+		"alias redeclared on detail":     {aliased + `<detail xmlns:c="urn:x">` + all("c:", "", "theirs") + all("", "", "ours") + `</detail>`, false},
+		"default redeclared on an alias": {aliased + `<c:detail xmlns="urn:x">` + all("", "", "theirs") + all("c:", "", "ours") + `</c:detail>`, false},
+		"no namespace, reset":            {`>` + point + `<detail xmlns:x="urn:x">` + all("x:", "", "theirs") + all("", ` xmlns=""`, "ours") + `</detail>`, false},
+		"reset inside marti":             {aliased + `<detail>` + marti(`<dest xmlns="" uid="theirs"/><dest uid="ours"/>`) + `</detail>`, true},
+		"alias inside marti":             {aliased + `<detail>` + marti(`<c:dest uid="ours"/>`) + `</detail>`, true},
+	} {
+		e := parsed(t, c.rest)
+		if d := e.Dests(); len(d) != 1 || d[0].UID != "ours" {
+			t.Errorf("%s: dests %+v", name, d)
+		}
+		if c.destsOnly {
+			continue
+		}
+		contact, _ := e.Contact()
+		group, _ := e.Group()
+		takv, _ := e.Takv()
+		if contact.Callsign != "ours" || group.Name != "ours" || takv.OS != "ours" {
+			t.Errorf("%s: %+v %+v %+v", name, contact, group, takv)
+		}
+	}
+}
+
 // An extension may use the same local names in its own namespace. It must
 // neither replace a value nor add one.
 //
 // spec: cot-codec / Detail access
 func TestDetailAccessIgnoresExtensionNames(t *testing.T) {
-	for name, attrs := range map[string]func(names ...string) string{
+	for name, with := range map[string]func(names ...string) string{
 		"extension last": func(names ...string) string {
 			out := ""
 			for _, n := range names {
@@ -71,10 +125,10 @@ func TestDetailAccessIgnoresExtensionNames(t *testing.T) {
 			return out
 		},
 	} {
-		contact := attrs("callsign", "endpoint")
-		group := attrs("name", "role")
-		takv := attrs("platform", "version", "device", "os")
-		dest := attrs("callsign", "publish", "uid", "mission")
+		contact := with("callsign", "endpoint")
+		group := with("name", "role")
+		takv := with("platform", "version", "device", "os")
+		dest := with("callsign", "publish", "uid", "mission")
 		ordinary := `<contact` + contact + `/><__group` + group + `/><takv` + takv + `/><marti><dest` + dest + `/></marti>`
 		extension := `<x:contact callsign="theirs"/><x:__group name="theirs"/><x:takv os="theirs"/><x:marti><dest uid="theirs"/></x:marti>` +
 			`<contact xmlns="urn:x" callsign="theirs"/><marti xmlns="urn:x"><dest uid="theirs"/></marti>`
@@ -84,9 +138,14 @@ func TestDetailAccessIgnoresExtensionNames(t *testing.T) {
 			"inside marti": strings.Replace(ordinary, `<marti>`,
 				`<marti><x:dest uid="theirs"/><dest xmlns="urn:x" uid="theirs"/>`, 1),
 		} {
-			// The prefix may be declared on detail, or on event and so unknown here.
-			for _, start := range []string{`<detail xmlns:x="urn:x">`, `<detail>`, `<detail xmlns="urn:cot" xmlns:x="urn:x">`} {
-				e := Event{Detail: start + children + `</detail>`}
+			// The prefix is declared on detail, on event, or nowhere.
+			for _, start := range []string{
+				`>` + point + `<detail xmlns:x="urn:x">`,
+				` xmlns:x="urn:x">` + point + `<detail>`,
+				`>` + point + `<detail>`,
+				` xmlns="urn:cot" xmlns:x="urn:x">` + point + `<detail>`,
+			} {
+				e := parsed(t, start+children+`</detail>`)
 				gotContact, _ := e.Contact()
 				gotGroup, _ := e.Group()
 				gotTakv, _ := e.Takv()
