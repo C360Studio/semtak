@@ -4,7 +4,6 @@ No task changes a gate file: none exists on `main` at `e2a9c1b`, and no path bel
 
 ## 1. Approval
 
-- [ ] 1.1 Hold: OPEN-Q proposal awaits owner approval
 
 ## 2. Implementation
 

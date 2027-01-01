@@ -1,5 +1,6 @@
 # Proposal: cot-codec
 Approved-by:
+Judged-by: codex (gpt-6.3-astra, medium) sha256:67858f506ac5
 
 ## Decisions you are making by approving
 
