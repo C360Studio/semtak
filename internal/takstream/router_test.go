@@ -303,8 +303,87 @@ func (m *modelClient) named() (uid, callsign string) {
 	return uid, callsign
 }
 
-// Random histories of a few clients that share few names, against a model
-// written from the specification.
+// predict adds what each open client must receive of m, sent by from, and
+// returns what it found happening.
+func predict(open []*modelClient, from *modelClient, m message, serial int) []string {
+	switch m.kind {
+	case "t-x-c-t":
+		from.want = append(from.want, "t-x-c-t-r ")
+		return []string{"ping"}
+	case "t-x-takp-v":
+		return []string{"consumed"}
+	}
+	arrives := fmt.Sprintf("%s %d", m.kind, serial)
+	var found []string
+	// What is left to look at once callsigns do not count.
+	dests := m.dests
+	if slices.Contains(dests, `callsign="All Streaming"`) {
+		dests = slices.DeleteFunc(slices.Clone(dests), func(d string) bool { return strings.HasPrefix(d, "callsign") })
+		found = append(found, "all streaming")
+	}
+	if len(dests) == 0 {
+		for _, c := range open {
+			if c != from {
+				c.want = append(c.want, arrives)
+			}
+		}
+		return append(found, "broadcast")
+	}
+	count := 0
+	for _, c := range open {
+		times := c.timesNamed(dests)
+		if times == 0 {
+			continue
+		}
+		c.want = append(c.want, arrives)
+		count++
+		if times > 1 {
+			found = append(found, "named twice")
+		}
+		if c == from {
+			found = append(found, "named itself")
+		}
+	}
+	switch {
+	case count > 1:
+		return append(found, "several")
+	case count == 1:
+		return append(found, "one")
+	case m.kind == "b-t-f":
+		from.want = append(from.want, fmt.Sprintf("b-t-f-s %d", serial))
+		return append(found, "failed chat")
+	}
+	return append(found, "dropped")
+}
+
+func (m *modelClient) timesNamed(dests []string) (times int) {
+	uid, callsign := m.named()
+	for _, d := range dests {
+		d, _, _ = strings.Cut(d, `" `) // only its first attribute counts
+		d = strings.TrimSuffix(d, `"`)
+		if uid != "" && (d == `callsign="`+callsign || d == `uid="`+uid) {
+			times++
+		}
+	}
+	return times
+}
+
+// randomMessage draws from few names, so that they often meet.
+func randomMessage(random *rand.Rand) message {
+	pick := func(from ...string) string { return from[random.IntN(len(from))] }
+	m := message{kind: pick("a-f", "b-t-f", "b-t-f", "b-t-f-d", "t-x-c-t", "t-x-takp-v"), uid: pick("1", "2", "3")}
+	if random.IntN(2) == 0 {
+		m.callsign, m.endpoint = pick("", "A", "B", "C"), pick("", "e", "e", "e")
+	}
+	for range random.IntN(4) {
+		m.dests = append(m.dests, pick(`callsign="A"`, `callsign="B"`, `callsign="C"`, `callsign="A" uid="2"`,
+			`uid="1"`, `uid="2"`, `uid="3"`, `callsign="All Streaming"`, `mission="A"`, `group="A"`))
+	}
+	return m
+}
+
+// Random histories of a few clients against the model, which is written from the
+// specification.
 //
 // spec: message-routing / Broadcast
 // spec: message-routing / Client identity
@@ -316,7 +395,6 @@ func TestRoutingMatchesModel(t *testing.T) {
 	reached := map[string]int{}
 	for seed := range uint64(120) {
 		random := rand.New(rand.NewPCG(seed, 11))
-		pick := func(from ...string) string { return from[random.IntN(len(from))] }
 		b := newBench(t)
 		var open, all []*modelClient
 		for range 60 {
@@ -333,78 +411,15 @@ func TestRoutingMatchesModel(t *testing.T) {
 				reached["left"]++
 				continue
 			}
-			m := message{kind: pick("a-f", "b-t-f", "b-t-f", "b-t-f-d", "t-x-c-t", "t-x-takp-v"), uid: pick("1", "2", "3")}
-			if random.IntN(2) == 0 {
-				m.callsign, m.endpoint = pick("", "A", "B", "C"), pick("", "e", "e", "e")
-			}
-			for range random.IntN(4) {
-				m.dests = append(m.dests, pick(`callsign="A"`, `callsign="B"`, `callsign="C"`, `callsign="A" uid="2"`,
-					`uid="1"`, `uid="2"`, `uid="3"`, `callsign="All Streaming"`, `mission="A"`, `group="A"`))
-			}
+			m := randomMessage(random)
 			_, before := from.named()
 			from.sent = append(from.sent, m)
 			if _, after := from.named(); before != "" && before != after {
 				reached["renamed"]++
 			}
 			b.send(from.Client, m)
-
-			arrives := fmt.Sprintf("%s %d", m.kind, b.serial)
-			if m.kind == "t-x-c-t" {
-				from.want = append(from.want, "t-x-c-t-r ")
-				reached["ping"]++
-				continue
-			}
-			if m.kind == "t-x-takp-v" {
-				reached["consumed"]++
-				continue
-			}
-			// What is left to look at once callsigns do not count.
-			dests := m.dests
-			if slices.Contains(dests, `callsign="All Streaming"`) {
-				dests = slices.DeleteFunc(slices.Clone(dests), func(d string) bool { return strings.HasPrefix(d, "callsign") })
-				reached["all streaming"]++
-			}
-			if len(dests) == 0 {
-				for _, c := range open {
-					if c != from {
-						c.want = append(c.want, arrives)
-					}
-				}
-				reached["broadcast"]++
-				continue
-			}
-			count := 0
-			for _, c := range open {
-				uid, callsign := c.named()
-				times := 0
-				for _, d := range dests {
-					d, _, _ = strings.Cut(d, `" `) // only its first attribute counts
-					d = strings.TrimSuffix(d, `"`)
-					if uid != "" && (d == `callsign="`+callsign || d == `uid="`+uid) {
-						times++
-					}
-				}
-				if times > 0 {
-					c.want = append(c.want, arrives)
-					count++
-				}
-				if times > 1 {
-					reached["named twice"]++
-				}
-				if times > 0 && c == from {
-					reached["named itself"]++
-				}
-			}
-			switch {
-			case count > 1:
-				reached["several"]++
-			case count == 1:
-				reached["one"]++
-			case m.kind == "b-t-f":
-				from.want = append(from.want, fmt.Sprintf("b-t-f-s %d", b.serial))
-				reached["failed chat"]++
-			default:
-				reached["dropped"]++
+			for _, outcome := range predict(open, from, m, b.serial) {
+				reached[outcome]++
 			}
 		}
 		for i, c := range all {
