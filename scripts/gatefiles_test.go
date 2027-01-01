@@ -19,6 +19,7 @@ const (
 )
 
 type file struct {
+	Status           string `json:"status"`
 	Filename         string `json:"filename"`
 	PreviousFilename string `json:"previous_filename,omitempty"`
 }
@@ -26,7 +27,7 @@ type file struct {
 func files(paths ...string) []file {
 	out := make([]file, len(paths))
 	for i, p := range paths {
-		out[i].Filename = p
+		out[i] = file{Status: "modified", Filename: p}
 	}
 	return out
 }
@@ -178,7 +179,7 @@ func TestGateFileEvidence(t *testing.T) {
 		wantCode int
 		wantOut  string
 	}{
-		{"renamed away from a gate path", map[string]string{"pull": pull(t, liveHead, 1), "files": marshal(t, []file{{"docs/old.sh", "scripts/old.sh"}})}, "", 1, "  scripts/old.sh\n"},
+		{"renamed away from a gate path", map[string]string{"pull": pull(t, liveHead, 1), "files": marshal(t, []file{{"renamed", "docs/old.sh", "scripts/old.sh"}})}, "", 1, "  scripts/old.sh\n"},
 		{"gate file on a later page", map[string]string{"pull": pull(t, liveHead, 101), "files": firstPage + gateFiles}, "", 1, "  Taskfile.yml\n"},
 		{"list cut short", map[string]string{"pull": pull(t, liveHead, 101), "files": firstPage}, "", 2, "incomplete"},
 		{"changed_files missing", map[string]string{"pull": `{"head":{"sha":"` + liveHead + `"},"labels":[]}`, "files": "[]"}, "", 2, "incomplete"},
@@ -204,6 +205,67 @@ func TestGateFileEvidence(t *testing.T) {
 			check(t, code, out, tc.wantCode, tc.wantOut)
 		})
 	}
+}
+
+// A count that matches must not hide a file row, a page or a name the script
+// could not judge.
+//
+// spec: harness / Gate-file changes wait for the owner
+func TestGateFileMalformedAnswers(t *testing.T) {
+	const notFiles, notComments = "not a list of files", "not a list of comments"
+	gateFiles := marshal(t, files("Taskfile.yml"))
+	for _, tc := range []struct {
+		name     string
+		answers  map[string]string
+		wantCode int
+		wantOut  string
+	}{
+		{"rename without a source", map[string]string{"files": `[{"status":"renamed","filename":"docs/old.sh"}]`}, 2, notFiles},
+		{"rename with a null source", map[string]string{"files": `[{"status":"renamed","filename":"docs/old.sh","previous_filename":null}]`}, 2, notFiles},
+		{"rename with an empty source", map[string]string{"files": `[{"status":"renamed","filename":"docs/old.sh","previous_filename":""}]`}, 2, notFiles},
+		{"empty source on another status", map[string]string{"files": `[{"status":"modified","filename":"docs/a.md","previous_filename":""}]`}, 2, notFiles},
+		{"empty filename", map[string]string{"files": `[{"status":"modified","filename":""}]`}, 2, notFiles},
+		{"status missing, so a rename cannot be told", map[string]string{"files": `[{"filename":"docs/old.sh"}]`}, 2, notFiles},
+		{"no files page", map[string]string{"pull": pull(t, liveHead, 0), "files": ""}, 2, notFiles},
+		{"an empty files page is an answer", map[string]string{"pull": pull(t, liveHead, 0), "files": "[]"}, 0, "touches no gate file"},
+		{"ordinary rename", map[string]string{"files": marshal(t, []file{{"renamed", "docs/b.md", "docs/a.md"}})}, 0, "touches no gate file"},
+		{"newline in a docs path", map[string]string{"files": marshal(t, files("docs/example\nTaskfile.yml"))}, 0, "touches no gate file"},
+		{"newline in a docs rename source", map[string]string{"files": marshal(t, []file{{"renamed", "docs/b.md", "docs/example\nTaskfile.yml"}})}, 0, "touches no gate file"},
+		{"name that only ends in a newline", map[string]string{"files": marshal(t, files("Taskfile.yml\n"))}, 0, "touches no gate file"},
+		{"newline in a gate path", map[string]string{"files": marshal(t, files("scripts/a\nb.sh"))}, 1, "  scripts/a\\nb.sh\n"},
+		{"newline in a label name", map[string]string{"pull": pull(t, liveHead, 1, "x\n"+label), "files": gateFiles, "comments": comments(t, "cglusky", label+": "+liveHead)}, 1, "waits for cglusky"},
+		{"label not an object", map[string]string{"pull": `{"head":{"sha":"` + liveHead + `"},"changed_files":1,"labels":["` + label + `"]}`, "files": gateFiles}, 2, "could not read the labels"},
+		{"no comments page", map[string]string{"pull": pull(t, liveHead, 1, label), "files": gateFiles, "comments": ""}, 2, notComments},
+		{"approval below the first line", map[string]string{"pull": pull(t, liveHead, 1, label), "files": gateFiles, "comments": comments(t, "cglusky", "No.\n"+label+": "+liveHead)}, 1, "no 'gate-change-approved: <sha>' comment from cglusky"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, ok := tc.answers["pull"]; !ok {
+				tc.answers["pull"] = pull(t, liveHead, 1)
+			}
+			code, out := runGate(t, tc.answers)
+			check(t, code, out, tc.wantCode, tc.wantOut)
+		})
+	}
+}
+
+// A jq that fails must never read as "no gate file".
+//
+// spec: harness / Gate-file changes wait for the owner
+func TestGateFileMatchFailure(t *testing.T) {
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fails only the call that matches paths, told by its use of $gate.
+	shim := "#!/bin/sh\ncase \"$*\" in *'test($gate)'*) exit 5 ;; esac\nexec '" + jq + "' \"$@\"\n"
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "jq"), []byte(shim), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	code, out := runGate(t, map[string]string{"pull": pull(t, liveHead, 1), "files": marshal(t, files("Taskfile.yml"))})
+	check(t, code, out, 2, "could not match the changed files")
 }
 
 // spec: harness / Gate files is enforced on main

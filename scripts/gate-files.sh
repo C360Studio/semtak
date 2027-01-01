@@ -16,8 +16,9 @@
 # or incomplete answer never counts as "no gate file". Needs gh and jq.
 set -uo pipefail
 
-# The one list of gate files. Add a path here when you add a gate.
-readonly gate='^(\.github/workflows/|Taskfile\.yml$|scripts/|\.agents/review-policy\.json$|\.agents/hosts/|\.agents/ateam\.json$)'
+# The one list of gate files. Add a path here when you add a gate. jq matches it
+# against each whole path: \A and \z, because a path may contain a newline.
+readonly gate='\A(\.github/workflows/|Taskfile\.yml\z|scripts/|\.agents/review-policy\.json\z|\.agents/hosts/|\.agents/ateam\.json\z)'
 # The only account whose comments count: anyone can comment on a public
 # repository, and the owner's author_association reads CONTRIBUTOR there.
 readonly owner=cglusky
@@ -60,7 +61,7 @@ retry() {
 
 read_head() {
   pull=$(retry gh api "repos/{owner}/{repo}/pulls/$pr") || unavailable "could not read pull request #$pr"
-  head=$(printf '%s' "$pull" | jq -er '.head.sha | select(type == "string" and test("^[0-9a-f]{40}$"))') ||
+  head=$(printf '%s' "$pull" | jq -er '.head.sha | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))') ||
     unavailable "pull request #$pr has no head sha"
 }
 read_head
@@ -76,7 +77,13 @@ fi
 
 pages=$(retry gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100") ||
   unavailable "could not read the changed files of pull request #$pr"
-list=$(printf '%s' "$pages" | jq -c -s 'if all(.[]; type == "array" and all(.[]; type == "object" and (.filename | type) == "string" and (.previous_filename == null or (.previous_filename | type) == "string"))) then add // [] else error("not pages of files") end') ||
+# No page at all, an empty path, or a rename without its source is not a list
+# the check can judge.
+list=$(printf '%s' "$pages" | jq -c -s '
+  def path: type == "string" and . != "";
+  if length > 0 and all(.[]; type == "array" and all(.[]; type == "object" and (.filename | path) and (.status | path)
+    and (if .status == "renamed" or .previous_filename != null then .previous_filename | path else true end)))
+  then add else error("not pages of files") end') ||
   unavailable "the changed files of pull request #$pr are not a list of files"
 # GitHub stops the listing at 3,000 files, and a gate file past the cut would
 # read as "no gate file", so the list must be as long as changed_files says.
@@ -84,17 +91,19 @@ count=$(printf '%s' "$list" | jq length)
 printf '%s' "$pull" | jq -e --argjson n "$count" '.changed_files == $n' >/dev/null ||
   unavailable "the file list of pull request #$pr is incomplete or its changed_files is missing"
 
-touched=$(printf '%s' "$list" | jq -r '.[] | .filename, (.previous_filename // empty)' | grep -E "$gate" | sort -u)
+# One line per path, escaped as in JSON.
+touched=$(printf '%s' "$list" | jq -r --arg gate "$gate" '[.[] | .filename, (.previous_filename // empty) | select(test($gate))] | unique[] | "  " + tojson[1:-1]') ||
+  unavailable "could not match the changed files of pull request #$pr"
 if [ -z "$touched" ]; then
   echo "gate-files: ok: pull request #$pr touches no gate file at $head"
   exit 0
 fi
 echo "gate-files: pull request #$pr touches gate files at $head:"
-printf '%s\n' "$touched" | sed 's/^/  /'
+printf '%s\n' "$touched"
 
-labels=$(printf '%s' "$pull" | jq -r '.labels | if type == "array" then .[].name else error("no labels") end') ||
+labelled=$(printf '%s' "$pull" | jq -r --arg a "$approval" '.labels | if type == "array" then any(.[]; .name == $a) else error("no labels") end') ||
   unavailable "could not read the labels of pull request #$pr"
-if ! printf '%s\n' "$labels" | grep -qx "$approval"; then
+if [ "$labelled" != true ]; then
   echo "gate-files: FAIL: a gate-file change waits for $owner to approve it with a comment and the label $approval" >&2
   exit 1
 fi
@@ -102,7 +111,7 @@ fi
 comments=$(retry gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments?per_page=100") ||
   unavailable "could not read the comments of pull request #$pr"
 # The owner's newest approval comment wins, so a later one for an older sha revokes.
-approved=$(printf '%s' "$comments" | jq -r -s --arg a "$approval" --arg o "$owner" 'if all(.[]; type == "array" and all(.[]; type == "object")) then [.[][] | select(.user.login == $o) | (.body // "") | sub("^\\s+"; "") | capture("^" + $a + ": (?<sha>[0-9a-fA-F]{7,40})(?![0-9a-zA-Z])")? | .sha | ascii_downcase] | last // "" else error("not pages of comments") end') ||
+approved=$(printf '%s' "$comments" | jq -r -s --arg a "$approval" --arg o "$owner" 'if length > 0 and all(.[]; type == "array" and all(.[]; type == "object")) then [.[][] | select(.user.login == $o) | (.body // "") | sub("\\A\\s+"; "") | capture("\\A" + $a + ": (?<sha>[0-9a-fA-F]{7,40})(?![0-9a-zA-Z])")? | .sha | ascii_downcase] | last // "" else error("not pages of comments") end') ||
   unavailable "the comments of pull request #$pr are not a list of comments"
 again="$owner posts '$approval: $head' and then re-applies the label $approval"
 if [ -z "$approved" ]; then

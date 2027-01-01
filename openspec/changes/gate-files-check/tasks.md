@@ -13,6 +13,8 @@
 - [x] 2.5 One row in `AGENTS.md` § 3 and its twin in `.agents/rules-index.md` (premise: `ateam doctor` compares the row counts). Accept: `task ateam:doctor` green and `AGENTS.md` under 24,000 bytes.
 - [x] 2.6 `task verify` green on a clean tree; results recorded on the pull request.
 
+- [x] 2.7 Review round 1 (premise: the record at https://github.com/C360Studio/semtak/pull/15#issuecomment-8290979695): an absent page, an empty path or a rename without its source exits 2; paths and label names are matched whole, so a newline never splits one; a failed match exits 2. Accept: `TestGateFileMalformedAnswers` and `TestGateFileMatchFailure` fail on the previous script.
+
 ## 3. Turn on and close
 
 - [ ] 3.1 Create the label `gate-change-approved`, add `Gate files` to ruleset 31036051 and mark the pull request ready (D4). Accept: reading the ruleset back shows three required checks, still strict, and nothing else changed.
