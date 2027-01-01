@@ -41,7 +41,7 @@ Order, *recorded*: control types; then addressees; then `marti` removed; then de
 
 ### D2. One name, several connections
 
-- **A (recommended): every connection whose callsign or uid matches, one copy each.** Recipients are found by walking the table, at most 500 entries. Nothing needs restoring when one of them leaves. A phone that reconnects before its old connection is noticed is reached on the new one.
+- **A (recommended): every connection whose callsign or uid matches, one copy each.** Recipients are found by walking the table, up to `max_connections` (default 500). Nothing needs restoring when one of them leaves. A phone that reconnects before its old connection is noticed is reached on the new one.
 - **B: the latest to register, *recorded* for TAK Server.** Needs an index, and a rule for when the latest leaves. The earlier holder loses messages with no sign.
 - **C: refuse a callsign in use.** A reconnecting phone would be locked out of its own name.
 - Matching is exact, including case, *recorded*. The sender is not excluded if it is named, *recorded*.
@@ -68,16 +68,16 @@ Order, *recorded*: control types; then addressees; then `marti` removed; then de
 
 ### D6. What changes before forwarding
 
-- **A (recommended): cut every `marti` child of `detail` out of the raw text, and nothing else.** `Event.WithoutMarti` walks the detail with the decoder and matches names exactly as `Dests` does, so what was read as an address is what is removed. Where the text before a cut ends in `]`, a space is written in its place, so a cut never forms `]]>`.
+- **A (recommended): cut every `marti` child of `detail` out of the raw text, and nothing else.** `Event.WithoutMarti` walks the detail with the decoder and matches names exactly as `Dests` does, so what was read as an address is what is removed. Insert one space at a removed element only if joining the retained text would form a literal `]]>` across the cut. Preserve all other bytes. This is judged on the combined result of repeated cuts, and the space goes at the last cut inside the sequence: `]<marti/>]<marti/>>` becomes `]] >`, and `]<marti/>x` becomes `]x`.
 - **B: also add a `_flow-tags_` attribute, *recorded*.** ATAK removes it; its use is to stop loops between servers, and we connect to none.
 - **C: replace `marti` by an empty one.** No text is joined, but every client would receive a trace of it, which no recorded server sends.
 - **Adopter seam:** two SemTak servers bridged by a client that repeats events would loop. Add the tag with federation.
 
 ## Risks / Trade-offs
 
-- One lock covers all fan-out. At tens of clients, with parsing and writing outside it, holding it is a walk and a few appends. Not measured at 500.
+- One lock covers all fan-out. At tens of clients, with parsing and writing outside it, holding it is a walk and a few appends. Not measured at the default limit of 500 or above.
 - Any admitted client can claim any callsign or uid and delete items from others' maps. TAK Server's default is the same.
-- Generated tests: used. Routing is an order-dependent history, so random joins, reports, renames, broadcasts, directed events, pings, control types and leaves are compared with a model written from the spec, and the test fails unless each outcome is reached. A concurrent test checks order per sender. For `WithoutMarti`, the codec's existing fuzz target gains the law: the result can be written and read again, has no addressees, and keeps its other children.
+- Generated tests: used. Routing is an order-dependent history, so random joins, reports, renames, broadcasts, directed events, pings, control types and leaves are compared with a model written from the spec, and the test fails unless each outcome is reached. A concurrent test checks order per sender. For `WithoutMarti`, the codec's existing fuzz target gains the law: the result has no addressees and keeps its other children, and it can be written and read again unless writing refuses it as over 65,536 bytes.
 
 ## Migration Plan
 

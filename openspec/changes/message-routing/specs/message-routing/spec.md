@@ -66,7 +66,7 @@ A `dest` SHALL count by the first it has of `callsign`, `publish`, `uid` and `mi
 
 ### Requirement: Forwarded content
 
-Every `marti` element directly inside `detail` SHALL be removed before an event is sent to anyone. The rest of the detail SHALL be sent byte for byte, except that a space may stand where a `marti` was when the text would otherwise join into something a receiver cannot read. An event that cannot be written within the codec's size limit SHALL be dropped and counted as a bad event, and the sender SHALL stay connected.
+Every `marti` element directly inside `detail` SHALL be removed before an event is sent to anyone. The rest of the detail SHALL be sent byte for byte, except that one space SHALL stand at a removed `marti` if joining the text around it would form `]]>`, and only then. An event that cannot be written within the codec's size limit SHALL be dropped and counted as a bad event, and the sender SHALL stay connected.
 
 #### Scenario: Group chat
 
@@ -78,7 +78,13 @@ Every `marti` element directly inside `detail` SHALL be removed before an event 
 
 - **GIVEN** an event whose detail has `]]` before its `marti` and `>` after it
 - **WHEN** it is forwarded
-- **THEN** the recipient can read it
+- **THEN** the recipient can read it, with one space where the `marti` was
+
+#### Scenario: Harmless text around the address list
+
+- **GIVEN** an event whose detail is `<detail>]<marti/>x</detail>`
+- **WHEN** it is forwarded
+- **THEN** its detail is `<detail>]x</detail>`
 
 ### Requirement: Undeliverable chat
 
