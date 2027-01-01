@@ -1,6 +1,6 @@
 # Code provenance and clean-room policy
 
-SemTak is MIT licensed. Every other TAK server written in Go, and the reference implementations of the protocol, are under copyleft licences. This file says what a contributor, human or agent, may read and copy so that SemTak stays MIT. It is a working rule, not legal advice.
+SemTak is MIT licensed. The TAK servers written in Go that we found, and the reference implementations of the protocol, are under copyleft licences. This file says what a contributor, human or agent, may read and copy so that SemTak stays MIT. It is a working rule, not legal advice.
 
 ## 1. Sources
 
@@ -31,20 +31,20 @@ The MITRE base CoT schemas are "Approved for Public Release; Distribution Unlimi
 
 ## 2. The two rooms
 
-1. **Research room.** A session that writes no Go in this repository may read a fact-only source to learn how the protocol behaves. It records **facts** in its own words, each with the source it came from: ports, URL paths, HTTP methods and headers, XML element and attribute names, protobuf message names and field numbers, byte framing, message sequences, timeouts, and observed client behaviour. It writes them under `openspec/` or `docs/`. It never records source code, comments, internal identifiers, or the structure of a source file.
+1. **Research room.** A session that writes no Go in this repository may read a fact-only source to learn how the protocol behaves. It records **facts** in its own words, each with the source it came from: ports, URL paths, HTTP methods and headers, XML element and attribute names, protobuf message and field names with their numbers and types, byte framing, message sequences, timeouts, and observed client behaviour. It writes them under `openspec/` or `docs/`. It never records source code, comments, internal identifiers, or the structure of a source file.
 2. **Implementation room.** A session that writes Go in this repository never opens, fetches, searches or pastes a fact-only source, and never asks another session to quote one. It works from the recorded facts, from published documentation, and from what real clients do on the wire.
-3. **One session is one room.** A session that has read fact-only source does not go on to write implementation code. It hands off, and a fresh session implements.
+3. **One session is one room.** A session that has read fact-only source does not go on to write implementation code. It hands off, and a fresh session implements. A subagent is its own session: the facts it reports back are recorded facts, and it reports no quoted source.
 4. **Black-box interop is always allowed.** Any TAK server or client may be run as a separate process and driven over the network in tests, whatever its licence. Do not commit its binaries or source.
 
 ## 3. Wire definitions
 
-- The TAK protobuf definitions are written here, from recorded field names and numbers. No upstream `.proto` file is committed.
-- Cursor on Target XML is modelled as our own Go structs. No upstream XSD file is committed; a test that wants one fetches it at run time.
+- The TAK protobuf definitions are written here, from recorded field names, numbers and types. No upstream `.proto` file is committed.
+- Cursor on Target XML is modelled as our own Go structs. No upstream XSD file is committed or fetched by a test; validation against an upstream schema, if wanted, is a black-box check run outside `task verify`.
 - Wire names that a peer must see byte for byte (element names, attribute names, message and field names, URL paths) are facts and are used as they are.
 
 ## 4. Attribution
 
-A non-trivial file adapted from a permitted source carries an SPDX header naming the upstream repository, file path, 40-character commit SHA and original copyright line. Files written from scratch need no header beyond the repository `LICENSE`.
+A non-trivial file adapted from a permitted source outside C360Studio (today, `boxbotix/bbops`) carries an SPDX header naming the upstream repository, file path, 40-character commit SHA and original copyright line. Files written from scratch, files `ateam init` generates, and files adapted from another C360Studio repository need no header beyond the repository `LICENSE`: they share its owner and licence.
 
 ## 5. When in doubt
 

@@ -42,3 +42,7 @@ go.work.sum
 
 # Repo-local pinned tools (task tools:ateam).
 .tools/
+
+# macOS Finder metadata, and the backups `ateam init --force` writes.
+.DS_Store
+*.ateam-backup-*

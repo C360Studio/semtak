@@ -30,10 +30,13 @@ tasks:
       - go build -o bin/semtak ./cmd/semtak
 
   tools:install:
-    desc: Install pinned Go dev tools (revive; ateam into .tools/bin)
+    desc: Install pinned dev tools (revive; ateam into .tools/bin; openspec with npm)
     cmds:
       - go install github.com/mgechev/revive@{{.REVIVE_VERSION}}
       - task: tools:ateam
+      # Without openspec on PATH, spec:check skips strict validation and passes,
+      # so a local run could be green where CI is red.
+      - task: tools:openspec
 
   tools:ateam:
     desc: Install the pinned ateam into the main checkout's .tools/bin (skips when already at the pin)
@@ -73,7 +76,15 @@ tasks:
     cmds:
       - task: tools:check
       - go vet ./...
-      - 'test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)'
+      # Tracked and untracked-but-not-ignored files only: a bare `gofmt -l .`
+      # would walk other agents' checkouts under .worktrees/. gofmt names a file
+      # it cannot parse on stderr and exits non-zero, so the exit code is
+      # checked as well as the list.
+      - |
+        files="$(git ls-files --cached --others --exclude-standard '*.go' | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
+        [ -n "$files" ] || exit 0
+        out="$(gofmt -l $files)" || exit 1
+        [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; exit 1; }
       - revive -config revive.toml -formatter friendly ./...
 
   test:

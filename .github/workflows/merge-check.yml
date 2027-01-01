@@ -7,10 +7,11 @@ name: Merge check
 # CI rerun.
 #
 # It judges from the base commit: the ateam pin it installs and the review
-# policy it reads come from main, never from the tree under review, so a pull
-# request cannot loosen them. This file itself is read from the pull request's
-# merge ref (pull_request, not pull_request_target, because the repository is
-# public), so an edit to it is part of what is reviewed.
+# policy it reads come from main, never from the tree under review. This file
+# itself is read from the pull request's merge ref (pull_request, not
+# pull_request_target, because the repository is public), so a pull request
+# that edits this workflow or ci.yml is judged by its own copy. Nothing
+# mechanical stops that; review is the control until a Gate files check exists.
 on:
   pull_request:
     # The default branch only: a pass earned on another base would stand at the
@@ -53,6 +54,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # No cache: the Verify job runs the pull request's code and saves the
+          # Go caches under a key these jobs would share, so a restore here
+          # could hand the judge a module cache the pull request wrote.
+          cache: false
 
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
@@ -97,6 +102,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # No cache: the Verify job runs the pull request's code and saves the
+          # Go caches under a key these jobs would share, so a restore here
+          # could hand the judge a module cache the pull request wrote.
+          cache: false
 
       - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:

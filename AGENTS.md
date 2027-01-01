@@ -10,18 +10,18 @@ SemTak is an MIT-licensed, TAK-compatible server in Go, built on `github.com/c36
 
 **Product boundary:** SemTak owns the TAK surface: the mutual-TLS CoT stream, message routing, the Marti HTTP API, certificate issue and enrollment, and data packages. SemEngine owns the process shell, the NATS bus and governed graph state. Client fan-out never waits on the graph. Work that belongs upstream is filed upstream (rule 4 below).
 
-**Licence boundary:** every other Go TAK server is copyleft. `PROVENANCE.md` says which sources a session may read and which it may not; read it before opening any TAK-related source outside this repository.
+**Licence boundary:** the Go TAK servers we found, and the protocol's reference implementations, are copyleft. `PROVENANCE.md` says which sources a session may read and which it may not; read it before opening any TAK-related source outside this repository.
 
 ## Commands
 
 ```bash
-task tools:install     # once: revive at the CI pin; the ateam pin into the main checkout's .tools/bin
+task tools:install     # once: revive and openspec at the CI pins; the ateam pin into the main checkout's .tools/bin
 task build             # bin/semtak
 task lint              # go vet + gofmt + revive (warnings fail)
 task test              # go test -race ./...
 task ateam:doctor      # harness parity with the pinned ateam
 task spec:check        # openspec validate --strict + Hold: placement
-task verify            # all of the above plus test-to-spec citations; the gate CI runs
+task verify            # lint, doctor, spec:check, test and test-to-spec citations; the gate CI runs
 task merge:check -- <pr>   # the Merge check locally: ruleset, attestation lines, review record, flakes
 ```
 
@@ -84,7 +84,7 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 | --- | --- | --- |
 | `review` | A session that writes Go here never opens, fetches, searches or pastes a fact-only source (GPL, AGPL or EPL TAK code and the upstream `.proto` and XSD files); it works from facts recorded under `openspec/` and `docs/` | `PROVENANCE.md` |
 | `review` | Wire definitions are written here from recorded facts: our own `.proto`, our own Go structs for CoT XML; no upstream `.proto` or XSD file is committed | `PROVENANCE.md` |
-| `review` | A new dependency is MIT, BSD, Apache-2.0 or ISC licensed, and a file adapted from a permitted source carries its SPDX header and upstream commit | `PROVENANCE.md` |
+| `review` | A new dependency is MIT, BSD, Apache-2.0 or ISC licensed, and a non-trivial file adapted from a permitted source outside C360Studio carries its SPDX header and upstream commit | `PROVENANCE.md` |
 | `review` | Framework gaps are filed as GitHub issues against `C360Studio/semengine` with mechanism, file:line evidence and our workaround; agents change only this repository | review |
 
 ## Four inline workflow gates

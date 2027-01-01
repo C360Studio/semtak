@@ -42,5 +42,5 @@
 | --- | --- | --- |
 | `review` | A session that writes Go here never opens, fetches, searches or pastes a fact-only source (GPL, AGPL or EPL TAK code and the upstream `.proto` and XSD files); it works from facts recorded under `openspec/` and `docs/` | review; `PROVENANCE.md` |
 | `review` | Wire definitions are written here from recorded facts: our own `.proto`, our own Go structs for CoT XML; no upstream `.proto` or XSD file is committed | review; `PROVENANCE.md` |
-| `review` | A new dependency is MIT, BSD, Apache-2.0 or ISC licensed, and a file adapted from a permitted source carries its SPDX header and upstream commit | review; `PROVENANCE.md` |
+| `review` | A new dependency is MIT, BSD, Apache-2.0 or ISC licensed, and a non-trivial file adapted from a permitted source outside C360Studio carries its SPDX header and upstream commit | review; `PROVENANCE.md` |
 | `review` | Framework gaps are filed as GitHub issues against `C360Studio/semengine` with mechanism, file:line evidence and our workaround; agents change only this repository | review |

@@ -55,7 +55,6 @@ jobs:
       - name: Install pinned tools
         run: |
           task tools:install
-          task tools:openspec
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # task verify diffs against origin's default branch; a PR is checked
