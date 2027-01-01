@@ -191,6 +191,8 @@ var plainPath = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 func commandLine(dir, command string) string {
 	if resolved, err := resolveDir(dir); err == nil {
 		dir = resolved
+	} else if wd, err := os.Getwd(); err == nil && !filepath.IsAbs(dir) { // such as one not created yet
+		dir = wd + "/" + dir // not Join, which cleans
 	}
 	if !plainPath.MatchString(dir) {
 		dir = "'" + strings.ReplaceAll(dir, "'", `'\''`) + "'"

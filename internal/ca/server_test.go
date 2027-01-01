@@ -70,7 +70,32 @@ func TestLoadServer(t *testing.T) {
 			}
 		})
 	}
+	if err := os.Remove(filepath.Join(dir, "server.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadServer(dir); err == nil || strings.Contains(err.Error(), "ca init") {
+		t.Errorf("LoadServer = %v, want an error without 'ca init', which refuses a directory that exists", err)
+	}
 	if _, _, err := LoadServer(filepath.Join(dir, "absent")); err == nil || !strings.Contains(err.Error(), "absent") {
 		t.Errorf("LoadServer of no directory = %v, want it named", err)
+	}
+}
+
+// The command must work when pasted into a shell in another directory.
+//
+// spec: host-runtime / TAK listener by default
+func TestMissingAuthorityCommand(t *testing.T) {
+	t.Chdir(t.TempDir())
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]string{
+		".semtak/ca": "semtak ca init -host <address> -dir " + wd + "/.semtak/ca",
+		"/srv/my ca": "semtak ca init -host <address> -dir '/srv/my ca'",
+	} {
+		if _, _, err := LoadServer(dir); err == nil || !strings.HasSuffix(err.Error(), "\n  "+want) {
+			t.Errorf("LoadServer(%q) = %v, want it to end with %q", dir, err, want)
+		}
 	}
 }

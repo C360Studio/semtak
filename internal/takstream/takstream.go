@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -112,14 +111,12 @@ func (l *listener) OutputPorts() []component.Port   { return nil }
 
 func (l *listener) start(ctx context.Context) error {
 	pair, authorities, err := ca.LoadServer(l.set.CADir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("no certificate authority in %s: create one with 'semtak ca init', or set ca_dir to its directory: %w", l.set.CADir, err)
-	} else if err != nil {
-		return fmt.Errorf("load the certificate authority: %w", err)
+	if err != nil {
+		return fmt.Errorf("load the certificate authority named by ca_dir, %s: %w", l.set.CADir, err)
 	}
 	// Not refused: a field box can boot with a wrong clock.
 	if ends := pair.Leaf.NotAfter; time.Now().After(ends) {
-		l.log.Warn("the server certificate has ended, or the clock is wrong: clients will refuse it; 'semtak ca server' makes a new one", "ended", ends)
+		l.log.Warn("the server certificate has ended, or the clock is wrong: clients will refuse it; run the command and restart to replace it", "ended", ends, "command", ca.ReplaceServerCommand(l.set.CADir))
 	}
 	l.tls = &tls.Config{
 		Certificates: []tls.Certificate{pair},

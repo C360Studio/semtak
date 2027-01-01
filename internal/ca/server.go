@@ -3,7 +3,9 @@ package ca
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 )
 
@@ -13,8 +15,11 @@ import (
 // client would be refused, since ATAK sends only its own.
 func LoadServer(dir string) (tls.Certificate, *x509.CertPool, error) {
 	fail := func(err error) (tls.Certificate, *x509.CertPool, error) { return tls.Certificate{}, nil, err }
-	dir, err := resolveDir(dir)
-	if err != nil {
+	given := dir
+	dir, err := resolveDir(given)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fail(fmt.Errorf("%w. To create an authority there, run:\n  %s", err, commandLine(given, "ca init -host <address>")))
+	} else if err != nil {
 		return fail(err)
 	}
 	path := filepath.Join(dir, serverFile)
@@ -43,3 +48,7 @@ func LoadServer(dir string) (tls.Certificate, *x509.CertPool, error) {
 	}
 	return pair, pool, nil
 }
+
+// ReplaceServerCommand returns the command that gives the authority at dir a
+// new server certificate.
+func ReplaceServerCommand(dir string) string { return commandLine(dir, "ca server -host <address>") }

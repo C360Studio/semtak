@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
 	"math/rand/v2"
@@ -338,6 +339,37 @@ func TestStopClosesEveryConnection(t *testing.T) {
 	}
 }
 
+// A wrong clock must not stop the server, so an ended certificate is only logged.
+//
+// spec: tak-stream / Mutual TLS admission
+func TestEndedServerCertificateIsLogged(t *testing.T) {
+	dir := newAuthority(t)
+	path := filepath.Join(dir, "server.pem")
+	issuing := loadPair(t, filepath.Join(dir, "issuing.pem"), filepath.Join(dir, "issuing.pem"))
+	server := unrecorded(t, dir, "server", time.Now().Add(-time.Hour))
+	key, err := x509.MarshalPKCS8PrivateKey(server.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data []byte
+	for _, block := range []pem.Block{{Type: "PRIVATE KEY", Bytes: key}, {Type: "CERTIFICATE", Bytes: server.Certificate[0]}, {Type: "CERTIFICATE", Bytes: issuing.Certificate[0]}} {
+		data = append(data, pem.EncodeToMemory(&block)...)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, dir, "")
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"the server certificate has ended", "semtak ca server -host <address> -dir " + resolved} {
+		if !strings.Contains(h.log.String(), want) {
+			t.Errorf("the log does not say %q:\n%s", want, h.log)
+		}
+	}
+}
+
 // spec: host-runtime / TAK listener by default
 // spec: tak-stream / Listener shutdown
 func TestStartFailures(t *testing.T) {
@@ -352,7 +384,7 @@ func TestStartFailures(t *testing.T) {
 		dir  string
 		want []string
 	}{
-		"no authority": {absent, []string{absent, "semtak ca init"}},
+		"no authority": {absent, []string{"ca_dir", "semtak ca init", "-dir " + absent}},
 		"port taken":   {dir, []string{"address already in use"}},
 	} {
 		t.Run(name, func(t *testing.T) {
