@@ -4,7 +4,7 @@
 
 ### Requirement: Event parsing
 
-The codec SHALL read one Cursor on Target XML event into its attributes, its point and its detail. It SHALL refuse, with an error naming the fault, an event that is not well-formed, has a blank or missing `uid`, `type` or `how`, has a `time`, `start` or `stale` that is not a zoned timestamp, does not have exactly one point with five finite numbers and a latitude and longitude in range, or has more than one detail. A missing detail SHALL be accepted.
+The codec SHALL read one Cursor on Target XML event into its attributes, its point and its detail. It SHALL refuse, with an error naming the fault, an event that has a blank or missing `uid`, `type` or `how`, has a `time`, `start` or `stale` that is not a zoned timestamp, does not have exactly one point with five finite numbers and a latitude and longitude in range, or has more than one detail. A missing detail SHALL be accepted.
 
 #### Scenario: Position report
 
@@ -18,6 +18,16 @@ The codec SHALL read one Cursor on Target XML event into its attributes, its poi
 - **WHEN** it is parsed
 - **THEN** it is refused with an error naming that part
 
+### Requirement: Malformed XML
+
+The codec SHALL refuse, with an error naming the fault, an event that has a syntax error Go's standard XML decoder reports, unbalanced elements or an undeclared entity, that repeats an attribute name on any element including those inside detail, that has an XML declaration inside it, or that is followed by anything but whitespace.
+
+#### Scenario: Repeated attribute inside detail
+
+- **GIVEN** an event whose detail has a `contact` with two `callsign` attributes
+- **WHEN** it is parsed
+- **THEN** it is refused with an error naming `callsign`
+
 ### Requirement: Content that disconnects a receiver
 
 The codec SHALL refuse an event that contains an XML directive, nests elements more than 32 deep, or holds the text `</event>` inside its detail.
@@ -30,7 +40,7 @@ The codec SHALL refuse an event that contains an XML directive, nests elements m
 
 ### Requirement: Event writing
 
-The codec SHALL write an event as an XML declaration, a newline and the event, with nothing after `</event>`. The detail SHALL be written byte for byte as it was parsed, and attributes the codec does not know SHALL be kept. Parsing what was written SHALL give an equal event, with times held to the millisecond. An output over 65,536 bytes SHALL be refused.
+The codec SHALL write an event as an XML declaration, a newline and the event, with nothing after `</event>`. The detail SHALL be written byte for byte as it was parsed, and attributes the codec does not know SHALL be kept. An output over 65,536 bytes, declaration included, SHALL be refused as too large, even when the event was accepted on parsing. Any other parsed event SHALL be written, and parsing what was written SHALL give an equal event, with times held to the millisecond.
 
 #### Scenario: Unknown detail children
 
@@ -42,7 +52,13 @@ The codec SHALL write an event as an XML declaration, a newline and the event, w
 
 - **GIVEN** an event that would be written as 65,537 bytes
 - **WHEN** it is written
-- **THEN** it is refused as too large, and one of 65,536 bytes is written
+- **THEN** it is refused as too large, and one of 65,536 bytes is written and parses to an equal event
+
+#### Scenario: Event that grows when rewritten
+
+- **GIVEN** an event of at most 65,536 bytes as received whose written form is longer than that
+- **WHEN** it is parsed and written
+- **THEN** parsing succeeds and writing refuses it as too large
 
 ### Requirement: Detail access
 
