@@ -21,4 +21,4 @@ Touches no path `scripts/gate-files.sh` matches.
 
 ## 3. Close
 
-- [ ] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
+- [x] 3.1 After the approving review record, archive this change in a document-only commit with its spec synced, and hand off `holding`.
