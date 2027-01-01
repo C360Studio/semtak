@@ -38,7 +38,7 @@ Addressees are `detail/marti/dest` elements, one per addressee. ATAK writes `cal
 | A `_flow-tags_` attribute for this server is added. The setting for this filter governs only the check on arrival | `[P: T]` |
 | `contact/@endpoint` is forwarded as received | `[P: T]` |
 
-Recipients therefore cannot see who else was addressed `[I]`. ATAK does not need the flow tag and removes it `[P: A]`.
+Removing `marti` hides only that list of addressees. The rest of `detail` is forwarded unchanged, so a recipient may still learn who else was addressed: an ATAK group chat names the sender and every recipient by uid in `__chat/chatgrp` `[I]`. A server must not strip that, as it is part of the chat. ATAK does not need the flow tag and removes it `[P: A]`.
 
 ## The callsign table
 

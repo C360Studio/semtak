@@ -74,9 +74,9 @@ Added by TAK Server to record that it handled the event: one attribute named aft
 | --- | --- | --- |
 | `t-x-c-t` | Ping | Answers the sender with a pong; not forwarded `[P: T]` |
 | `t-x-c-t-r` | Pong | Consumed; not forwarded `[P: T]` |
-| `t-x-takp-v` | Server announces protobuf support | Sent by the server only `[P: A, T]` |
+| `t-x-takp-v` | Server announces protobuf support | Sent by the server to its own client. TAK Server does not list it as a control type to consume if a client sends it `[P: A, T]` |
 | `t-x-takp-q` | Client asks to switch | Handled by the connection; not forwarded `[P: T]` |
-| `t-x-takp-r` | Server answers the request | Sent by the server only `[P: A, T]` |
+| `t-x-takp-r` | Server answers the request | As for `t-x-takp-v` `[P: A, T]` |
 | `t-x-d-d` | Delete or disconnect | Sent by the server when a client leaves. Received from a client, it is not a control type and is routed like any event `[P: T]` |
 | `t-x-c-m` | Client metrics (battery, memory, frame rate) | Recorded; not forwarded `[P: T]` |
 | `t-x-c-i-e`, `t-x-c-i-d` | Turn "incognito" on, off | Flags the connection, whose position is then left out of replay; not forwarded `[P: T]` |
@@ -90,7 +90,17 @@ Added by TAK Server to record that it handled the event: one attribute named aft
 
 TAK Server compares control types without regard to case `[P: T]`.
 
-ATAK ignores every `t-…` type on the map except `t-x-d-d`, `t-k-d` and `t-s-v-e` `[P: A]`. A control event forwarded by mistake therefore does no visible harm in ATAK `[I]`.
+ATAK puts no `t-…` type on the map except `t-x-d-d`, `t-k-d` and `t-s-v-e` `[P: A]`. Other parts of ATAK still act on some of the rest, so a control event forwarded from one client to another can do harm:
+
+| Forwarded by mistake | Effect on the receiving ATAK |
+| --- | --- |
+| `t-x-takp-v` with version 1, within 60 s of connecting | It asks to switch, stops sending, and disconnects after 60 s without an answer. Other traffic does not prevent this `[P: A]` |
+| `t-x-takp-r` with `status="true"`, while it is waiting for an answer | It switches to protobuf and can no longer read the server's XML `[P: A]` |
+| `t-x-takp-q` | Discarded `[P: A]` |
+| `t-x-c-t`, `t-x-c-t-r` | No action. Like any event, it resets the receive clock `[P: A]` |
+| `t-x-g-c` | The user is notified that channels were updated, unless the event `uid` contains the receiver's own uid `[P: A]` |
+
+The effect of the remaining control types was not traced. The three `t-x-takp-…` types concern one connection and must never be passed to another `[I]`.
 
 ### Ping and pong
 

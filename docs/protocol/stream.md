@@ -34,7 +34,7 @@ The stream starts as XML in both directions. It changes to protobuf only if the 
 
 **A server that never offers stays on XML.** ATAK must not ask unless it has seen an offer `[P: A]`. It waits 60 s after connecting, then settles on XML for that connection, sending and receiving XML normally meanwhile `[P: A]`. A client that has asked and hears nothing for 60 s disconnects `[P: A]`.
 
-**For SemTak:** the XML-only Milestone 1 server sends no `t-x-takp-v`, and needs no negotiation code beyond not forwarding a stray `t-x-takp-q`.
+**For SemTak:** the XML-only Milestone 1 server sends no `t-x-takp-v`, and needs no negotiation code. The offer, request and answer each belong to one connection: if a client sends any of the three, the server must discard it and not forward it. A forwarded offer makes another ATAK ask to switch, and as nothing answers, it disconnects after 60 s `[I]`.
 
 TAK Server adds a `TakServerVersionInfo` element with `serverVersion` and `apiVersion` to its offer `[P: T]`.
 
