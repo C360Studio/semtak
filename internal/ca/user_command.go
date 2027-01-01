@@ -156,7 +156,7 @@ func runIssue(w io.Writer, dir, name string, renew, asPEM bool) error {
 		fmt.Fprintf(w, "  %s  the certificate and its private key\n  %-*s  the authority, to check the server with\n\n", identityFile(name), len(identityFile(name)), trustStore)
 		fmt.Fprintf(w, "The password of both is %s. Everyone knows it, so it does not protect the\nprivate key in %s: treat that file as you would an unlocked key.\n", p12Password, identityFile(name))
 	}
-	fmt.Fprintf(w, "\nRun 'semtak user renew %s' before the certificate ends, or the client stops connecting.\n", name)
+	fmt.Fprintf(w, "\nBefore the certificate ends, or the client stops connecting, run:\n  %s\n", commandLine(dir, "user renew "+name))
 	return nil
 }
 
@@ -168,7 +168,7 @@ func runCancel(w io.Writer, dir, name, serial string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "'semtak user renew %s' gives the user a new certificate.\n", name)
+	fmt.Fprintf(w, "To give the user a new certificate, run:\n  %s\n", commandLine(dir, "user renew "+name))
 	return nil
 }
 
@@ -176,7 +176,7 @@ func runList(w io.Writer, dir string, now time.Time) error {
 	records, err := listClients(dir)
 	if len(records) == 0 {
 		if err == nil {
-			fmt.Fprintln(w, "No client certificate has been issued. 'semtak user add <name>' issues one.")
+			fmt.Fprintf(w, "No client certificate has been issued. To issue one, run:\n  %s\n", commandLine(dir, "user add <name>"))
 		}
 		return err
 	}

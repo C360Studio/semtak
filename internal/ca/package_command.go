@@ -5,7 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
+	"net/netip"
 	"path/filepath"
 	"time"
 )
@@ -49,7 +49,8 @@ func PackageMain(args []string, stdout, stderr io.Writer) int {
 		if host != "" { // 'semtak ca init' takes several
 			return errors.New("give one address; a package holds one connection")
 		}
-		if ip := net.ParseIP(s); ip != nil && ip.To4() == nil {
+		// Not net.ParseIP, which takes ::ffff:192.0.2.1 for an IPv4 address.
+		if ip, err := netip.ParseAddr(s); err == nil && ip.Is6() {
 			return errors.New("the apps' settings cannot hold an IPv6 address; give an IPv4 address or a name")
 		}
 		host = s
@@ -101,7 +102,7 @@ func PackageMain(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Wrote %s, for %s to connect to %s:%d\n", file, c.user, host, *port)
 	fmt.Fprintf(stdout, "Its certificate ends %s, serial %x\n\n", date(c.cert.NotAfter), c.cert.SerialNumber)
-	fmt.Fprintf(stdout, "WARNING: the file holds %s's private key, and its password does not protect it.\nWhoever has the file can connect as %s. If it is lost, run:\n  semtak user cancel %s -serial %x\n", c.user, c.user, c.user, c.cert.SerialNumber)
+	fmt.Fprintf(stdout, "WARNING: the file holds %s's private key, and its password does not protect it.\nWhoever has the file can connect as %s. If it is lost, run:\n  %s\n", c.user, c.user, commandLine(*dir, fmt.Sprintf("user cancel %s -serial %x", c.user, c.cert.SerialNumber)))
 	return 0
 }
 

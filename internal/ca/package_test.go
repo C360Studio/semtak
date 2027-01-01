@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -115,7 +116,7 @@ func TestPackagedCertificate(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Fatalf("got error %v, want %q", err, tt.want)
 				}
-				if strings.HasPrefix(tt.want, "(") && !strings.Contains(err.Error(), "'semtak user renew alice'") {
+				if strings.HasPrefix(tt.want, "(") && !strings.Contains(err.Error(), "semtak user renew alice -dir ") {
 					t.Errorf("no advice to renew: %v", err)
 				}
 				return
@@ -220,6 +221,26 @@ func TestPackageStopsOnFaultyFiles(t *testing.T) {
 			}
 			write(t, filepath.Join(path, trust), data)
 		}, trust},
+		{"key of another certificate", func(t *testing.T, path string) {
+			other, _ := newAuthority(t, testNow)
+			data, err := p12.Encode(other.signer, certsIn(t, filepath.Join(path, "cert.pem"))[0], nil, "atakatak")
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(path, identity), data)
+		}, identity},
+		{"record and identity of another authority", func(t *testing.T, path string) {
+			foreign := foreignRecord(t)
+			for _, f := range []string{"cert.pem", identity} {
+				write(t, filepath.Join(path, f), read(t, filepath.Join(foreign, f)))
+			}
+		}, identity},
+		{"whole folder of another authority", func(t *testing.T, path string) {
+			foreign := foreignRecord(t)
+			for _, f := range []string{"cert.pem", identity, trust} {
+				write(t, filepath.Join(path, f), read(t, filepath.Join(foreign, f)))
+			}
+		}, trust},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := newDir(t)
@@ -229,13 +250,124 @@ func TestPackageStopsOnFaultyFiles(t *testing.T) {
 			tt.fault(t, path)
 			t.Chdir(t.TempDir())
 			code, out, errOut := runPackage("alice", "-client", "atak", "-host", "10.1.2.3", "-dir", dir)
-			if code != 1 || !strings.Contains(errOut, filepath.Join("b", tt.want)) || !strings.Contains(errOut, "'semtak user renew alice'") {
+			if code != 1 || !strings.Contains(errOut, filepath.Join("b", tt.want)) || !strings.Contains(errOut, "semtak user renew alice -dir ") {
 				t.Errorf("exit %d, want 1 naming %s:\n%s%s", code, tt.want, out, errOut)
 			}
 			if left := files(t, "."); len(left) > 0 {
 				t.Errorf("written: %q", left)
 			}
 		})
+	}
+}
+
+// foreignRecord is a whole certificate b of alice from another authority.
+func foreignRecord(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ca")
+	if _, err := create(dir, nil, testNow); err != nil {
+		t.Fatal(err)
+	}
+	return takRecord(t, dir, "alice", 0xb, time.Now())
+}
+
+// pasted returns the arguments a shell gives to the semtak command that text
+// prints on a line of its own.
+func pasted(t *testing.T, text string) []string {
+	t.Helper()
+	for line := range strings.Lines(text) {
+		if command, ok := strings.CutPrefix(line, "  semtak "); ok {
+			out, err := exec.Command("sh", "-c", `printf '%s\0' `+command).Output()
+			if err != nil {
+				t.Fatalf("%s: %v", command, err)
+			}
+			return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		}
+	}
+	t.Fatalf("no command in:\n%s", text)
+	return nil
+}
+
+// Each command is pasted in another directory than the one that printed it.
+//
+// spec: data-packages / Package warnings
+// spec: data-packages / Damaged certificate records and files
+// spec: data-packages / Packaged certificate
+func TestPrintedCommandsNameTheAuthority(t *testing.T) {
+	work := t.TempDir()
+	relative := "box's own  $HOME ca"
+	dir := filepath.Join(work, relative)
+	if err := os.Rename(newDir(t), dir); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	takRecord(t, dir, "alice", 0xa, now.AddDate(0, -1, 0))
+	path := takRecord(t, dir, "alice", 0xb, now)
+	run := func(text string, want ...string) {
+		t.Helper()
+		args := pasted(t, text)
+		if !slices.Equal(args[:len(args)-1], want) {
+			t.Fatalf("printed %q, want %q and the directory", args, want)
+		}
+		t.Chdir(t.TempDir())
+		if code, _, errOut := runUser(args[1:]...); code != 0 {
+			t.Fatalf("%q: exit %d: %s", args, code, errOut)
+		}
+		t.Chdir(work)
+	}
+	pack := func(want int) string {
+		t.Helper()
+		code, out, errOut := runPackage("alice", "-client", "itak", "-host", "box", "-dir", relative)
+		if code != want {
+			t.Fatalf("package: exit %d, want %d: %s", code, want, errOut)
+		}
+		return out + errOut
+	}
+	t.Chdir(work)
+
+	run(pack(0), "user", "cancel", "alice", "-serial", "b", "-dir")
+	records, err := listClients(dir)
+	if err != nil || len(records) != 2 || !records[0].cancelled || records[1].cancelled {
+		t.Fatalf("not exactly serial b is cancelled: %+v, %v", records, err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(path), "a", "truststore.p12")); err != nil {
+		t.Fatal(err)
+	}
+	run(pack(1), "user", "renew", "alice", "-dir") // a lost file
+	_, out, _ := runUser("cancel", "alice", "-dir", relative)
+	run(pack(1), "user", "renew", "alice", "-dir") // nothing usable
+	run(out, "user", "renew", "alice", "-dir")
+	if records, err = listClients(dir); err != nil || len(records) != 5 {
+		t.Errorf("%d certificates after three renewals of two, err %v", len(records), err)
+	}
+}
+
+// spec: certificate-authority / Client certificate issue
+// spec: certificate-authority / User list
+// spec: certificate-authority / Stated key profile
+func TestPrintedCommandsQuoteTheAuthority(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const relative = "my ca"
+	wd, err := resolveDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := " -dir '" + filepath.Join(wd, relative) + "'\n"
+	_, initOut, _ := runMain("init", "-dir", relative)
+	_, serverOut, _ := runMain("server", "-dir", relative)
+	_, listOut, _ := runUser("list", "-dir", relative)
+	_, addOut, _ := runUser("add", "alice", "-dir", relative)
+	_, _, againOut := runUser("add", "Alice", "-dir", relative)
+	for _, tt := range []struct{ out, want string }{
+		{initOut, "  semtak ca export-root -out <file on removable storage>"},
+		{initOut, "  semtak ca server -host <address>"},
+		{serverOut, "  semtak ca server -host <address>"},
+		{listOut, "  semtak user add <name>"},
+		{addOut, "  semtak user renew alice"},
+		{againOut, "  semtak user renew <name>"},
+	} {
+		if !strings.Contains(tt.out, tt.want+quoted) {
+			t.Errorf("no %q in:\n%s", tt.want+quoted, tt.out)
+		}
 	}
 }
 
@@ -513,6 +645,9 @@ func TestPackageRefusals(t *testing.T) {
 		{2, "not a host name", []string{"alice", "-client", "atak", "-host", "10.1.2.3:8089"}},
 		{2, "one connection", []string{"alice", "-client", "atak", "-host", "box", "-host", "10.1.2.3"}},
 		{2, "IPv6", []string{"alice", "-client", "atak", "-host", "fd00::1"}},
+		{2, "IPv6", []string{"alice", "-client", "atak", "-host", "::ffff:192.0.2.1"}},
+		{2, "IPv6", []string{"alice", "-client", "atak", "-host", "::ffff:c000:201"}},
+		{2, "IPv6", []string{"alice", "-client", "atak", "-host", "fe80::1%eth0"}},
 		{2, "-port is 0", []string{"alice", "-client", "atak", "-host", "box", "-port", "0"}},
 		{2, "-port is 65536", []string{"alice", "-client", "atak", "-host", "box", "-port", "65536"}},
 		{1, "no user", []string{"bob", "-client", "atak", "-host", "box"}},

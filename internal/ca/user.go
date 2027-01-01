@@ -140,7 +140,7 @@ func issueClient(dir, name string, renew, asPEM bool, now time.Time) (string, *x
 		path = to
 	}
 	if err := rename(from, to); errors.Is(err, fs.ErrExist) {
-		return "", nil, fmt.Errorf("a user %q already exists, perhaps with other capitals; nothing was changed. 'semtak user renew' gives an existing user a new certificate", name)
+		return "", nil, fmt.Errorf("a user %q already exists, perhaps with other capitals; nothing was changed. To give an existing user a new certificate, type the name as 'semtak user list' shows it:\n  %s", name, commandLine(dir, "user renew <name>"))
 	} else if err != nil {
 		return "", nil, err
 	}

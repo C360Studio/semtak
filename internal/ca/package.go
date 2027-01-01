@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/xml"
 	"errors"
@@ -72,8 +73,8 @@ func loadCredentials(dir, name string, now time.Time) (c credentials, unread, er
 	if len(reasons) == 0 {
 		reasons = []string{"none was issued"}
 	}
-	return c, unread, fmt.Errorf("%s has no certificate that a TAK app can use (%s). This machine's clock says %s; if that is right, 'semtak user renew %s' issues one",
-		name, strings.Join(reasons, "; "), date(now), name)
+	return c, unread, fmt.Errorf("%s has no certificate that a TAK app can use (%s). This machine's clock says %s; if that is right, issue one with:\n  %s",
+		name, strings.Join(reasons, "; "), date(now), commandLine(dir, "user renew "+name))
 }
 
 // pemOnly tells a certificate issued as PEM files from one issued for TAK apps
@@ -94,16 +95,25 @@ func readCredentials(dir, path, name string, cert *x509.Certificate) (credential
 	if err != nil {
 		return c, err
 	}
+	if len(authorities) != 2 {
+		return c, fmt.Errorf("%s does not hold exactly the root and the issuing certificate", filepath.Join(dir, trustFile))
+	}
 	unusable := func(file string, err error) error {
-		return fmt.Errorf("%s cannot be used, so no package was written: %w. 'semtak user renew %s' issues a new certificate", filepath.Join(path, file), err, name)
+		return fmt.Errorf("%s cannot be used, so no package was written: %w. Issue a new certificate with:\n  %s", filepath.Join(path, file), err, commandLine(dir, "user renew "+name))
 	}
 
 	if c.identity, err = os.ReadFile(filepath.Join(path, identityFile(name))); err != nil {
 		return c, unusable(identityFile(name), err)
 	}
-	_, held, _, err := pkcs12.DecodeChain(c.identity, p12Password)
+	key, held, _, err := pkcs12.DecodeChain(c.identity, p12Password)
 	if err == nil && !held.Equal(cert) {
 		err = errors.New("it holds another certificate than the one recorded beside it")
+	}
+	if err == nil {
+		// DecodeChain does not compare the two.
+		if private, ok := key.(*rsa.PrivateKey); !ok || !private.PublicKey.Equal(cert.PublicKey) {
+			err = errors.New("its private key does not belong to its certificate")
+		}
 	}
 	if err != nil {
 		return c, unusable(identityFile(name), err)
@@ -118,6 +128,10 @@ func readCredentials(dir, path, name string, cert *x509.Certificate) (credential
 	}
 	if err != nil {
 		return c, unusable(trustStore, err)
+	}
+	// Last, so that a whole folder from another authority is reported as such.
+	if err := cert.CheckSignatureFrom(authorities[1]); err != nil {
+		return c, unusable(identityFile(name), fmt.Errorf("the authority in %s did not issue its certificate: %w", dir, err))
 	}
 	return c, nil
 }
