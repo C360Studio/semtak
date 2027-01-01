@@ -20,7 +20,7 @@
 
 ### Requirement: Certificate profile
 
-Keys SHALL be 2048-bit RSA and signatures SHA-256. The root and the issuing authority SHALL last 3652 days from issue, and the server certificate 730 days, but no certificate SHALL end after its issuer. Each certificate SHALL be valid from 24 hours before it is issued and carry a random serial number.
+Keys SHALL be 2048-bit RSA and signatures SHA-256. The root and the issuing authority SHALL last 3652 days from issue, and the server certificate at most 730 days; no certificate SHALL end after its issuer. Each certificate SHALL be valid from 24 hours before it is issued and carry a random serial number.
 
 #### Scenario: Device clock behind
 
@@ -46,6 +46,16 @@ Keys SHALL be 2048-bit RSA and signatures SHA-256. The root and the issuing auth
 - **WHEN** a certificate is requested from it
 - **THEN** the request is refused, naming the end date
 
+### Requirement: Issuer identification
+
+Authorities SHALL have fixed display names and be told apart by certificate serial number. Each certificate SHALL carry the key identifier of its issuer.
+
+#### Scenario: Two authorities with the same names
+
+- **GIVEN** a trust store holding two separately created authorities
+- **WHEN** a certificate from either is verified against it
+- **THEN** it verifies
+
 ### Requirement: Certificate purposes
 
 Authority certificates SHALL be usable only to sign certificates and revocation lists. The server certificate SHALL be usable for server and client authentication and SHALL NOT be usable as an authority.
@@ -58,23 +68,35 @@ Authority certificates SHALL be usable only to sign certificates and revocation 
 
 ### Requirement: Stated key profile
 
-The help of `semtak ca init` SHALL state the key type, key size and lifetimes, and a successful run SHALL print the date each certificate ends.
+The help of `semtak ca init` SHALL state the key type, key size and lifetimes, giving the server certificate's as a maximum, and a successful run SHALL print each certificate's end date and each authority's serial number.
 
 #### Scenario: Reading the help
 
 - **GIVEN** the built binary
 - **WHEN** the help of `semtak ca init` is requested
-- **THEN** it names RSA, 2048 bits, 3652 days and 730 days
+- **THEN** it names RSA, 2048 bits, 3652 days, and 730 days as a maximum
 
 ### Requirement: Root export
 
-`semtak ca export-root` SHALL write the root certificate and key to a new file, confirm the copy, and only then remove the root key from the authority directory. When any step before the removal fails, the root key SHALL stay in the authority directory.
+`semtak ca export-root` SHALL write the root certificate and key to a new file outside the authority directory, and SHALL refuse a destination inside it, however named, before writing. It SHALL remove the root key from the authority directory only after the copy's bytes are verified and the copy and its parent directory are synced. On any earlier failure the root key SHALL stay. An interrupted export SHALL leave at least one complete copy.
 
 #### Scenario: Export
 
 - **GIVEN** a new authority
 - **WHEN** the root is exported
 - **THEN** the file holds the root certificate and its key, the issuing key is the only authority key left in the directory, and the authority can still issue
+
+#### Scenario: Destination inside the authority directory
+
+- **GIVEN** an authority directory and a symlink elsewhere that points to it
+- **WHEN** the root is exported to a path in the directory, in a folder below it, or through the symlink
+- **THEN** each is refused, no file is created, and the root key is unchanged
+
+#### Scenario: Destination cannot be synced
+
+- **GIVEN** a destination whose parent directory fails to sync
+- **WHEN** the root is exported to it
+- **THEN** the command exits non-zero and the root key stays in the authority directory
 
 #### Scenario: Target exists
 

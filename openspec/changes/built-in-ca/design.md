@@ -18,6 +18,8 @@ Measured with a throwaway Go 1.27.5 program and OpenSSL 3.6.3 on the owner's Mac
 - With no serial number given, `x509.CreateCertificate` generated random ones of 157 to 159 bits.
 - `openssl verify` refused the server certificate with only the root or only the issuing certificate in the store, and accepted it with both.
 - `os.Rename` of a directory onto an existing empty directory fails with "file exists".
+- On FAT32 and exFAT disk images under macOS, syncing a file and its directory both succeeded, and mode 0600 read back as 0700.
+- Two authorities with identical names in one trust store, in either order: Go's mutual TLS (client and server, each sending only its own certificate), OpenSSL 3.6.3 and LibreSSL 3.3.6 each verified certificates from both. OpenSSL and LibreSSL refused a certificate when only the other same-named authority was trusted.
 - `tls.LoadX509KeyPair` reads key and chain from one file named twice.
 
 ## Goals / Non-Goals
@@ -31,9 +33,9 @@ Measured with a throwaway Go 1.27.5 program and OpenSSL 3.6.3 on the owner's Mac
 
 Layout, in `-dir` (default `.semtak/ca`), directory 0700 and files 0600: `root.pem` and `issuing.pem` (certificate and key), `server.pem` (key, certificate, issuing certificate), `ca.crt` (root and issuing certificates, no key). One file per key pair means a replacement is one atomic rename, never a key beside another key's certificate.
 
-`init` builds the files in a temporary sibling directory, syncs them, and renames it into place. The rename is also the overwrite check: it fails on any existing directory, so two runs cannot both succeed.
+`init` builds the files in a temporary sibling directory, syncs them, renames it into place and syncs the parent directory. The rename is also the overwrite check: it fails on any existing directory, so two runs cannot both succeed.
 
-- **A (recommended): `export-root -out <file>` moves `root.pem`.** It creates the file (never overwrites), syncs it, reads it back and compares, and only then removes the original. An interruption leaves two copies, never none. Cost: about 30 lines. The copy is plain PEM; on a FAT-formatted stick its owner-only mode has no effect.
+- **A (recommended): `export-root -out <file>` moves `root.pem`.** Require a new destination outside the authority directory, checking the resolved parent including aliases and descendants. Refuse an in-tree destination before writing. Create the private copy exclusively, sync and close it, verify its bytes and sync its parent directory before removing `root.pem`. On any earlier failure retain `root.pem`. The check resolves symlinks in the parent, then compares it and each directory above it with the authority directory by file identity, not by path text, so a case-insensitive disk is covered too. An interrupted export retains at least one complete copy; a partial destination is possible. Cost: about 45 lines. The operator still chooses offline media: a path elsewhere on the same disk is accepted. The copy is plain PEM; on a FAT-formatted stick its owner-only mode has no effect.
 - **B: `init` requires a path for the root and never stores it on the box.** Stronger, since the key never touches the box's card. But setup then needs the stick present, and the issue describes an export step.
 - **C: as A with the copy encrypted by a password.** The standard library has no PKCS#8 encryption, so it needs a dependency or our own cryptography; the issue rules out the first.
 - **Adopter seam:** do nothing and the root key stays on the box; `init` ends by naming the export command. A caller that needs the root certificate reads `ca.crt`, which stays.
@@ -52,15 +54,15 @@ Owner's choice: **B**, in the words "ten years is fine" (coordinator conversatio
 - **A: the recorded profile throughout.** RSA 2048, SHA-256; 3652 days for the root, 730 for the rest. Everything ends 730 days after `init`, and a new issuing authority means a new trust store on each ATAK client.
 - **B (chosen): as A, but the issuing authority lasts 3652 days, like the root.** `init` gives both the same end, and the cut below keeps the issuing authority from outlasting the root. Cost: a stolen issuing key stays useful for up to ten years.
 - **C: larger keys for the two authorities.** No source shows a client with them.
-- A certificate's end is cut to its issuer's, because past that the chain fails anyway and a later date would mislead. Under B this shortens server and client certificates only in the authority's last two years.
-- What ends when: the server certificate 730 days after it is issued, renewed with `ca server` (D2) without touching clients; each client certificate 730 days after it is issued, replaced through #8; both authorities together at 3652 days, replaced by a new `init`.
+- A certificate's end is cut to its issuer's, because past that the chain fails anyway and a later date would mislead. Under B 730 days is therefore a maximum, reached except in the authority's last two years. An issuer past its end is refused.
+- What ends when: the server certificate at most 730 days after it is issued, renewed with `ca server` (D2) without touching clients; each client certificate at most 730 days after it is issued, replaced through #8; both authorities together at 3652 days, replaced by a new `init`.
 - **No command replaces the issuing authority, and no issue is filed for one.** It would serve only a stolen issuing key, since the root ends at the same time. There it is no better than a new `init`: ATAK needs a new trust store either way, and with no revocation the stolen authority would still chain to the kept root. The exported root therefore has no routine use; moving it off means a stolen box cannot create further authorities.
 - Path length is limited to 1 on the root and 0 on the issuing authority, so an issued certificate cannot act as an authority. Extended key usage is left non-critical, Go's default; the recorded profile marks it critical, but no recorded client behaviour depends on that.
 - **Adopter seam:** #8 issues through the same function and gets the cut-off and backdating with no extra code.
 
 ### D4. Backdating
 
-- **A (recommended): 24 hours.** Covers a wrong time zone or a date off by one. No source records a figure.
+- **A (recommended): 24 hours, applied to the start only.** Covers a wrong time zone or a date off by one. No source records a figure.
 - **B: one hour.** Covers drift only.
 - **C: a year or more.** Covers a device that lost its clock, but makes the start date meaningless.
 - **Adopter seam:** none; the issuing function applies it.
@@ -75,7 +77,7 @@ Owner's choice: **B**, in the words "ten years is fine" (coordinator conversatio
 
 - A wrong clock on the box at `init` gives wrong dates. The output prints them; the command cannot tell.
 - A removed `root.pem` may be recoverable from flash storage. The help says so, and that `init` can run on another computer.
-- Authority names carry a random suffix, so two SemTak authorities on one client can be told apart.
+- Use the existing certificate serial to distinguish authorities with the same display name: names are fixed, and `init` prints both serials. This is for people. Software does not select by serial: each certificate carries its issuer's key identifier, which Go writes by default, and the measured verifiers handled the shared name. How iTAK, WinTAK and ATAK's own library handle it is not checked; #13 can.
 - Key files are not encrypted: whoever reads `issuing.pem` can issue clients, and there is no revocation. The defence is file mode and D5.
 - Generated tests: not used. There is no parser of untrusted data and no round-trip law; named cases cover the host check, each refusal and each interruption point.
 - Not checked: any real TAK client (#13).
