@@ -28,7 +28,7 @@ The package SHALL be written as `<user>-<app>.zip` in the working directory, rea
 
 ### Requirement: Packaged certificate
 
-The package SHALL hold the user's newest certificate, in the order of `semtak user list`, that is not cancelled, is valid at that moment and has PKCS#12 files. When there is none it SHALL write nothing, say why and name `semtak user renew`. The user name SHALL match as spelled. It SHALL print the serial number and end date of the certificate used.
+The command SHALL take the user's certificates in the order of `semtak user list`, skip those that are cancelled, out of date, unreadable or PEM-only, and use the first one left. PEM-only means that a PEM key or authority file is present and no PKCS#12 file is. When none is left it SHALL write nothing, say why and name `semtak user renew`. The user name SHALL match as spelled. It SHALL print the serial number and end date of the certificate used.
 
 #### Scenario: Renewed user
 
@@ -44,19 +44,25 @@ The package SHALL hold the user's newest certificate, in the order of `semtak us
 
 #### Scenario: Nothing usable
 
-- **GIVEN** a user whose every certificate is cancelled, ended or made with `-pem`
+- **GIVEN** a user whose every certificate is cancelled, out of date, unreadable or made with `-pem`
 - **WHEN** a package is made
-- **THEN** it exits non-zero naming `semtak user renew`, and no file is written
+- **THEN** it exits non-zero saying why and naming `semtak user renew`, and no file is written
 
 ### Requirement: Damaged certificate records and files
 
-An unreadable record of the user SHALL be named on standard error and passed over. When a PKCS#12 file of the chosen certificate cannot be read, when the identity does not hold that certificate, or when the trust store is not exactly this authority's root and issuing certificates, the command SHALL name the file and `semtak user renew`, and write nothing.
+An unreadable record of the user SHALL be named on standard error and skipped. The chosen certificate SHALL have both PKCS#12 files: an identity holding that certificate, and a trust store holding exactly this authority's root and issuing certificates. When either is missing, unreadable or invalid, the command SHALL name the file and `semtak user renew`, write nothing, and never use an older certificate instead.
 
 #### Scenario: Damaged record beside a good one
 
 - **GIVEN** a user with a damaged record and a usable certificate
 - **WHEN** a package is made
 - **THEN** it holds the usable one, the damaged record is named, and the exit code is zero
+
+#### Scenario: Renewed certificate lost a file
+
+- **GIVEN** a user with an older usable certificate, and a newer one made for TAK apps that has lost its identity or its trust store
+- **WHEN** a package is made
+- **THEN** it exits non-zero naming the missing file and `semtak user renew`, and no package is written
 
 #### Scenario: Damaged identity
 
@@ -118,7 +124,7 @@ A WinTAK package SHALL hold a manifest and, as its only content, an inner zip in
 
 ### Requirement: Package warnings
 
-On success the command SHALL warn that the file holds a private key its password does not protect, and name the command that cancels that certificate. The help SHALL mark each layout not confirmed on a real client as untested and say what it rests on, and a successful run SHALL repeat that its layout is untested.
+On success the command SHALL warn that the file holds a private key its password does not protect, and give the command that cancels that certificate by serial number. The help SHALL mark each layout not confirmed on a real client as untested and say what it rests on.
 
 #### Scenario: Package made
 

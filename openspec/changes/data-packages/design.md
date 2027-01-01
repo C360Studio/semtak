@@ -29,18 +29,29 @@ Measured with throwaway Go 1.27.5 programs on files from the built binary:
 
 ### D1. Which certificate
 
-- **A (recommended): the first, in `listClients` order, that is not cancelled, is valid now and has `client-<name>.p12`.** A certificate without that file was made for another program, or has lost it, and is passed over. Checking both dates also passes over one dated ahead by a clock that was once wrong, which would otherwise stay "newest" after every renewal. With none left, refuse, count what was passed over and why, and name `semtak user renew <name>` and this machine's clock. Cost: about 25 lines.
+- **A (recommended): in `listClients` order, skip cancelled, out-of-date and unreadable records, and a PEM-only issuance; use the first record left.** PEM-only means `key.pem` or `ca.pem` is there and neither PKCS#12 file is, the two layouts `clientFiles` writes. A missing PKCS#12 file alone never skips a record (D2). Checking both dates also passes over one dated ahead by a clock that was once wrong. With none left, refuse, say why no record qualified, and name `semtak user renew <name>` and this machine's clock. Cost: about 25 lines.
 - **B: take the newest and refuse if it is PEM or ended.** A user with a phone and a later bbops certificate would need a needless renewal.
-- **C: encode a PEM certificate into PKCS#12.** Never refuses, but puts bbops's key on a phone, so neither can be cancelled alone.
-- **D: issue a new certificate for each package.** One step fewer and one certificate per device, but a command that reads would then write to the authority, and each retry would leave another live certificate.
-- **Adopter seam:** two packages without a renewal between them share a certificate. Two certificates issued in one second have an order that does not say which came last; the command prints the serial it used, to compare with what `renew` printed.
+- **C: skip every record without `client-<name>.p12`.** One test fewer, but a renewal for phone B that lost that file would be passed over, and phone A's key packaged for B.
+- **D: encode a PEM certificate into PKCS#12.** Never refuses, but puts bbops's key on a phone, so neither can be cancelled alone.
+- **E: issue a new certificate for each package.** One step fewer and one certificate per device, but a command that reads would then write to the authority, and each retry would leave another live certificate.
+- **Adopter seam:** a renewal alone does not promise a different key. Two packages without one share a certificate; two certificates issued in one second sort by random serial; and an unreadable renewal is skipped. So the command prints the serial it used, and the operator compares it with the one `renew` printed before giving the file to a second device, and does not distribute it if they differ.
 
 ### D2. Damage
 
-- **A (recommended): name an unreadable record of this user on stderr and go on with the readable ones; exit 0 when a package is written.** `CheckClient` refuses a certificate whose record it cannot read, so that one is of no use on any device. Other users' records are not read. Then decode both files of the chosen certificate and refuse if either fails, if the identity is not the recorded certificate, or if the trust store is not exactly what `ca.crt` holds. The last catches a `users` folder copied in from another authority, which the README's advice on moving makes possible. Cost: about 20 lines, and the per-user loop of `listClients` becomes a function both use.
+- **A (recommended): name an unreadable record of this user on stderr and go on; exit 0 when a package is written.** `CheckClient` refuses a certificate whose record it cannot read, so that one is of no use on any device. Other users' records are not read. For the record D1 chose, require both PKCS#12 files: stop with the path and renewal advice if either is missing, unreadable or does not decode, if the identity is not the recorded certificate, or if the trust store is not exactly what `ca.crt` holds. Never try an older record after that. The last check catches a `users` folder copied in from another authority, which the README's advice on moving makes possible. Cost: about 20 lines, and the per-user loop of `listClients` becomes a function both use.
 - **B: refuse on any unreadable record.** Renewing would not help, and cancelling would not either, as a cancelled damaged record still reads as damaged.
-- **C: fall back to an older certificate when the chosen files are damaged.** The operator may have renewed for exactly this device, and would get a certificate another device already uses.
-- **Adopter seam:** a damaged file is mended by `semtak user renew`, which is then the newest.
+- **C: fall back to an older certificate when the chosen files are missing or damaged.** The operator may have renewed for exactly this device, and would get a certificate another device already uses.
+- **Adopter seam:** the outcome for each record, in order. A later row applies only if no earlier one does.
+
+| Record | Outcome |
+| --- | --- |
+| Unreadable | Skipped, named on stderr |
+| Cancelled, ended or not yet valid | Skipped |
+| `key.pem` or `ca.pem` present, neither PKCS#12 file | Skipped |
+| Either PKCS#12 file missing, unreadable or invalid, or only the record left | Stops: path and `semtak user renew` |
+| Both good | Packaged |
+
+If the broken one still sorts first after a renewal (same second, or a clock since set back), `semtak user cancel -serial` removes it from the choice.
 
 ### D3. Where the package is written
 
@@ -70,7 +81,7 @@ Measured with throwaway Go 1.27.5 programs on files from the built binary:
 
 ### D7. Saying what is untested
 
-- **A (recommended): mark all three.** The issue asks for it where a layout "could not be confirmed on a real client", and none was. The help gives each one's basis, so ATAK's stronger one shows. Each run prints one line saying so.
+- **A (recommended): mark all three untested in the help, with their basis.** The issue asks for it where a layout "could not be confirmed on a real client", and none was. ATAK's stronger basis shows there. On success the command warns about the private key and gives the cancel command with the serial; it does not repeat the help.
 - **B: mark iTAK and WinTAK only.** What `docs/protocol/data-packages.md` suggests, but it lets an untried ATAK package pass as tried.
 
 ### D8. Address and port
