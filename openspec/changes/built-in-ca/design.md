@@ -1,0 +1,84 @@
+# Design: built-in-ca
+
+Drafted by claude (opus, medium) in the developer run, under the design skill. The owner rules; every decision is open with a recommendation.
+
+## Context
+
+Read this session at `e2a9c1b`:
+
+- `cmd/semtak/main.go:12-19` handles `version` and exits 2 otherwise. `go.mod` has no dependency. `openspec/specs/` is empty.
+- `docs/protocol/tls-and-pkcs12.md`, *Keys*: every source uses 2048-bit RSA with SHA-256; root 3652 days, issuing, server and client 730 days; the key usages of each; EC is not shown working on any client.
+- Same file, *What the client verifies*: ATAK builds the chain only from its own trust store, so that store must hold the root **and** the issuing certificate. ATAK does not compare names; bbops does, against subject alternative names.
+- Same file, *What the server must allow for*: ATAK sends only its own certificate, so the server must hold the issuing certificate.
+- PR #17 adds `run` and `validate` to `cmd/semtak` and a default data folder `.semtak`, mode 0700.
+
+Measured with a throwaway Go 1.27.5 program and OpenSSL 3.6.3 on the owner's Mac:
+
+- Three 2048-bit keys and their certificates took 0.28 s.
+- With no serial number given, `x509.CreateCertificate` generated random ones of 157 to 159 bits.
+- `openssl verify` refused the server certificate with only the root or only the issuing certificate in the store, and accepted it with both.
+- `os.Rename` of a directory onto an existing empty directory fails with "file exists".
+- `tls.LoadX509KeyPair` reads key and chain from one file named twice.
+
+## Goals / Non-Goals
+
+**Goals:** an authority that #8 and #10 can build on; no state in which an interrupted command loses a key or leaves half an authority.
+**Non-Goals:** as in `proposal.md`.
+
+## Decisions
+
+### D1. Files, and how the root leaves the box
+
+Layout, in `-dir` (default `.semtak/ca`), directory 0700 and files 0600: `root.pem` and `issuing.pem` (certificate and key), `server.pem` (key, certificate, issuing certificate), `ca.crt` (root and issuing certificates, no key). One file per key pair means a replacement is one atomic rename, never a key beside another key's certificate.
+
+`init` builds the files in a temporary sibling directory, syncs them, and renames it into place. The rename is also the overwrite check: it fails on any existing directory, so two runs cannot both succeed.
+
+- **A (recommended): `export-root -out <file>` moves `root.pem`.** It creates the file (never overwrites), syncs it, reads it back and compares, and only then removes the original. An interruption leaves two copies, never none. Cost: about 30 lines. The copy is plain PEM; on a FAT-formatted stick its owner-only mode has no effect.
+- **B: `init` requires a path for the root and never stores it on the box.** Stronger, since the key never touches the box's card. But setup then needs the stick present, and the issue describes an export step.
+- **C: as A with the copy encrypted by a password.** The standard library has no PKCS#8 encryption, so it needs a dependency or our own cryptography; the issue rules out the first.
+- **Adopter seam:** do nothing and the root key stays on the box; `init` ends by naming the export command. A caller that needs the root certificate reads `ca.crt`, which stays.
+
+### D2. The server certificate's names
+
+- **A (recommended): `-host`, repeatable, on `init`, and `semtak ca server -host ...` to issue a replacement.** `localhost`, `127.0.0.1` and `::1` are always included. Each run gives the whole list; the command prints the names it wrote. A URL, a port or a malformed address is refused, since it would yield a certificate that matches nothing. Cost: about 20 lines over B, as `init` issues through the same function.
+- **B: `-host` on `init` only, as the issue reads.** A new address then needs a new authority and every client brought on again. It also leaves no way to renew the server certificate.
+- **C: read the addresses from the network interfaces.** Nothing to type, but it records whatever addresses the box had that minute and misses names.
+- **Adopter seam:** omit `-host` and ATAK and a bbops on the same box are unaffected, by the recorded facts; a bbops elsewhere refuses the connection. A running server (#10) will need a restart to load a replaced file.
+
+### D3. Key type, size and lifetimes
+
+- **A (recommended): the recorded profile.** RSA 2048, SHA-256; 3652 days for the root, 730 for the rest. A certificate's end is cut to its issuer's, because past that the chain fails anyway and a later date would mislead. Consequence: everything ends 730 days after `init`, and replacing the issuing authority needs the exported root, a command that does not exist, and a new trust store on each ATAK client. An issue is filed for it on approval.
+- **B: the issuing authority lasts as long as the root.** Removes the two-year end for clients, and the later command is needed only after a key theft. Departs from the issue's "lifetimes follow `docs/protocol/`", and a stolen issuing key stays useful for ten years.
+- **C: larger keys for the two authorities.** No source shows a client with them.
+- Path length is limited to 1 on the root and 0 on the issuing authority, so an issued certificate cannot act as an authority. Extended key usage is left non-critical, Go's default; the recorded profile marks it critical, but no recorded client behaviour depends on that.
+- **Adopter seam:** #8 issues through the same function and gets the cut-off and backdating with no extra code.
+
+### D4. Backdating
+
+- **A (recommended): 24 hours.** Covers a wrong time zone or a date off by one. No source records a figure.
+- **B: one hour.** Covers drift only.
+- **C: a year or more.** Covers a device that lost its clock, but makes the start date meaningless.
+- **Adopter seam:** none; the issuing function applies it.
+
+### D5. The signer interface
+
+- **A (recommended): `crypto.Signer` from the standard library.** `x509.CreateCertificate` already takes it, and Go libraries for hardware keys provide it. An issuer is a certificate plus a `crypto.Signer`; only the file loader knows the key is a file.
+- **B: our own interface.** An adapter for every key source, and nothing gained.
+- **Adopter seam:** a hardware key needs a loader that returns a `crypto.Signer`; issuing does not change.
+
+## Risks / Trade-offs
+
+- A wrong clock on the box at `init` gives wrong dates. The output prints them; the command cannot tell.
+- A removed `root.pem` may be recoverable from flash storage. The help says so, and that `init` can run on another computer.
+- Authority names carry a random suffix, so two SemTak authorities on one client can be told apart.
+- Key files are not encrypted: whoever reads `issuing.pem` can issue clients, and there is no revocation. The defence is file mode and D5.
+- Generated tests: not used. There is no parser of untrusted data and no round-trip law; named cases cover the host check, each refusal and each interruption point.
+- Not checked: any real TAK client (#13).
+
+## Migration Plan
+
+None; nothing is deployed. Undo is a revert.
+
+## Open Questions
+
+None beyond D1 to D5, each with its recommended option above.
