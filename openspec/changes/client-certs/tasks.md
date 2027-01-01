@@ -17,6 +17,7 @@ Touches no path `scripts/gate-files.sh` matches.
 - [x] 2.8 `semtak user`: names per D3, flags before or after the name, help stating the lifetime as a maximum, where the files go and that they hold a private key (premise: `cmd/semtak/main.go:41`; `internal/ca/command.go:54`). Accept: the built binary runs the four commands; an unknown command, a missing or second name, and a refused name exit 2.
 - [x] 2.9 `README.md`: the commands, the files, ended certificates, lost devices, and cancelling again after a restore; correct the line that says there is no revocation (premise: `README.md:9`, `:30-49`).
 - [x] 2.10 `task verify` green on a clean tree; `ateam mutate` results and an `openssl pkcs12 -legacy` and `openssl verify` run on the built binary's files recorded on the pull request.
+- [x] 2.11 Review round 1: refuse a record that is not exactly one certificate, and a `ca.crt` that is not exactly this authority's root and issuing certificate (premise: `internal/ca/user.go` `readRecord`, `issueClient`). Accept: each damaged form, before or after the good certificate, is an error naming the file in `CheckClient`, `list`, `add` and `renew`, in both formats; nothing is published; a damaged `cancelled.pem` still counts as cancelled.
 
 ## 3. Close
 

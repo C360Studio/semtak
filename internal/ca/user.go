@@ -103,7 +103,7 @@ func issueClient(dir, name string, renew, asPEM bool, now time.Time) (string, *x
 	if err != nil {
 		return "", nil, err
 	}
-	authorities, err := readCerts(filepath.Join(dir, trustFile))
+	authorities, err := readAuthorities(filepath.Join(dir, trustFile), issuing.cert)
 	if err != nil {
 		return "", nil, err
 	}
@@ -333,26 +333,51 @@ func readRecord(path string) (cert *x509.Certificate, cancelled bool, err error)
 	if err != nil {
 		return nil, cancelled, err
 	}
+	if len(certs) != 1 {
+		return nil, cancelled, fmt.Errorf("%s is damaged: it holds %d certificates, not one", filepath.Join(path, file), len(certs))
+	}
 	return certs[0], cancelled, nil
 }
 
-// readCerts reads a file of one or more PEM certificates and nothing else.
+// readAuthorities reads the root and the issuing certificate, and refuses a
+// file that holds anything but the issuer and its root. A client trusts only
+// what it is given, and ATAK needs both.
+func readAuthorities(path string, issuing *x509.Certificate) ([]*x509.Certificate, error) {
+	certs, err := readCerts(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(certs) != 2 || !certs[1].Equal(issuing) {
+		return nil, fmt.Errorf("%s does not hold exactly the root and the issuing certificate of this authority", path)
+	}
+	if err := issuing.CheckSignatureFrom(certs[0]); err != nil {
+		return nil, fmt.Errorf("the first certificate in %s is not this authority's root: %w", path, err)
+	}
+	return certs, nil
+}
+
+// readCerts reads a file of certificates that encode wrote; the caller checks
+// how many there are. Package pem skips what it cannot read, so a file that
+// differs from its own certificates encoded again is damaged.
 func readCerts(path string) ([]*x509.Certificate, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var certs []*x509.Certificate
-	for len(certs) == 0 || len(bytes.TrimSpace(data)) > 0 {
-		block, rest := pem.Decode(data)
-		if block == nil || block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("%s is damaged: it does not hold only certificates", path)
-		}
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("%s is damaged: %w", path, err)
 		}
-		certs, data = append(certs, cert), rest
+		certs = append(certs, cert)
+	}
+	again, err := encode(nil, certs...)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(again, data) {
+		return nil, fmt.Errorf("%s is damaged: it does not hold certificates and nothing else", path)
 	}
 	return certs, nil
 }

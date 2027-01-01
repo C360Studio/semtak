@@ -497,6 +497,67 @@ func TestListDamagedRecord(t *testing.T) {
 			t.Errorf("%v does not name %s", err, path)
 		}
 	}
+
+	dir = newDir(t)
+	record(t, dir, "alice", 1, testNow)
+	record(t, dir, "bob", 2, testNow)
+	file := filepath.Join(dir, "users", "bob", "bob", "2", "cert.pem")
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, damage := range damagedPEM(good) {
+		write(t, file, damage)
+		code, out, errOut := runUser("list", "-dir", dir)
+		if code != 1 || !strings.Contains(out, "alice") || strings.Contains(out, "bob") || !strings.Contains(errOut, file) {
+			t.Errorf("%s: exit %d: %s%s", what, code, out, errOut)
+		}
+	}
+}
+
+// ATAK builds the chain from its trust store alone, so both authority
+// certificates must reach the client.
+//
+// spec: certificate-authority / TAK client files
+// spec: certificate-authority / PEM client files
+// spec: certificate-authority / Client certificate storage
+func TestIssueRefusesDamagedAuthority(t *testing.T) {
+	dir := newDir(t)
+	record(t, dir, "alice", 1, testNow)
+	file := filepath.Join(dir, "ca.crt")
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorities := certsIn(t, file)
+	otherRoot, otherIssuing := newAuthority(t, testNow)
+	join := func(certs ...*x509.Certificate) []byte {
+		data, err := encode(nil, certs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	bad := damagedPEM(good)
+	bad["root only"] = join(authorities[0])
+	bad["issuing only"] = join(authorities[1])
+	bad["one more"] = join(authorities[0], authorities[1], otherRoot.cert)
+	bad["another root"] = join(otherRoot.cert, authorities[1])
+	bad["another issuing authority"] = join(authorities[0], otherIssuing.cert)
+	bad["another authority"] = join(otherRoot.cert, otherIssuing.cert)
+	bad["issuing twice"] = join(authorities[1], authorities[1])
+	for what, data := range bad {
+		write(t, file, data)
+		before := snapshot(t, dir)
+		for _, asPEM := range []bool{false, true} {
+			for name, renew := range map[string]bool{"bob": false, "alice": true} {
+				if _, _, err := issueClient(dir, name, renew, asPEM, testNow); err == nil || !strings.Contains(err.Error(), "ca.crt") {
+					t.Errorf("%s: renewal %v, PEM %v: %v, want an error naming ca.crt", what, renew, asPEM, err)
+				}
+			}
+		}
+		sameFiles(t, dir, before)
+	}
 }
 
 // spec: certificate-authority / Client certificate cancellation
@@ -614,6 +675,23 @@ func TestCancelFails(t *testing.T) {
 	}
 }
 
+// damagedPEM returns damaged forms of a good PEM file, by what is wrong.
+func damagedPEM(good []byte) map[string][]byte {
+	malformed := "-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----\n"
+	return map[string][]byte{
+		"empty":                      nil,
+		"no PEM":                     []byte("x"),
+		"cut short":                  good[:len(good)/2],
+		"text after":                 append(slices.Clone(good), 'x'),
+		"text before":                append([]byte("damaged\n"), good...),
+		"written twice":              append(slices.Clone(good), good...),
+		"malformed block before":     append([]byte(malformed), good...),
+		"malformed block after":      append(slices.Clone(good), malformed...),
+		"a block of another type":    append([]byte("-----BEGIN X-----\n-----END X-----\n"), good...),
+		"headers in the first block": bytes.Replace(good, []byte("-----\n"), []byte("-----\na: b\n\n"), 1),
+	}
+}
+
 // spec: certificate-authority / Client certificate check
 func TestCheckClientCannotTell(t *testing.T) {
 	dir := newDir(t)
@@ -650,9 +728,12 @@ func TestCheckClientCannotTell(t *testing.T) {
 	refuse("no authority", filepath.Join(dir, "missing"), good)
 	refuse("another authority", newDir(t), good)
 
-	for _, damage := range []string{"", "x", string(data[:len(data)/2]), string(data) + "x"} {
-		write(t, file, []byte(damage))
-		refuse(fmt.Sprintf("%d bytes", len(damage)), dir, good)
+	for what, damage := range damagedPEM(data) {
+		write(t, file, damage)
+		refuse(what, dir, good)
+		if err := CheckClient(dir, good); err == nil || !strings.Contains(err.Error(), file) {
+			t.Errorf("%s: %v does not name %s", what, err, file)
+		}
 	}
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
@@ -670,9 +751,27 @@ func TestCheckClientCannotTell(t *testing.T) {
 	if err := CheckClient(dir, good); err != nil {
 		t.Errorf("restored: %v", err)
 	}
-	write(t, filepath.Join(filepath.Dir(file), "cancelled.pem"), data)
+}
+
+// spec: certificate-authority / Client certificate check
+func TestCancellationWins(t *testing.T) {
+	dir := newDir(t)
+	good := record(t, dir, "alice", 1, testNow)
+	file := filepath.Join(dir, "users", "alice", "alice", "1", "cert.pem")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled := filepath.Join(filepath.Dir(file), "cancelled.pem")
+	write(t, cancelled, data)
 	if err := CheckClient(dir, good); !errors.Is(err, ErrCancelled) {
 		t.Errorf("both files: %v", err)
+	}
+	for what, damage := range damagedPEM(data) {
+		write(t, cancelled, damage)
+		if err := CheckClient(dir, good); !errors.Is(err, ErrCancelled) {
+			t.Errorf("cancelled, %s: %v", what, err)
+		}
 	}
 }
 
