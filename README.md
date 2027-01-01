@@ -6,7 +6,7 @@ SemTak is a small field server: one binary on one box, for tens of ATAK, iTAK an
 
 ## Status
 
-`semtak run` starts SemEngine and its message store in one process, `semtak ca` creates a certificate authority, and `semtak user` issues client certificates from it. The server listens for TAK clients on port 8089 and admits those with a certificate from that authority. It does not pass messages on yet: it checks what a client sends and discards it. It does not answer pings either, so ATAK drops the connection after about 25 seconds and connects again, over and over. No real TAK client has been tried.
+`semtak run` starts SemEngine and its message store in one process, `semtak ca` creates a certificate authority, and `semtak user` issues client certificates from it. The server listens for TAK clients on port 8089 and admits those with a certificate from that authority. It passes positions, markers and chat between them and answers their pings. It does not yet show a client that connects what was sent before, or tell the others when one leaves (#12). No real TAK client has been tried.
 
 ## Run it
 
@@ -41,6 +41,12 @@ semtak run -config semtak.json        # serve until SIGINT or SIGTERM
 | `max_event_bytes` | `65536` | A longer event is dropped and the client stays connected. It cannot be raised: ATAK would lose such an event. |
 | `idle_timeout` | `5m` | A client that completes no event for this long is disconnected. Below `3m`, that hits ATAK devices standing still. |
 | `queue_events` | `1000` | Events waiting for one client. A client that reads too slowly loses its oldest. |
+
+**Who gets a message.** A message goes to every other connected client, or only to those it is addressed to, by callsign or device id.
+
+- A client can be addressed once it has sent its own position with a network address. bbops sends none, so it sees everything but cannot be addressed.
+- If two clients use one callsign, both get what is sent to it. The server does not tie callsigns to certificates: anyone you admit can use a teammate's.
+- Chat that reaches nobody comes back to its sender marked as failed. What ATAK then shows is not confirmed. Anything else that reaches nobody is dropped without notice, and so is a message addressed only to a group or a mission, which SemTak does not support. A device that lost its connection unnoticed counts as reached for up to `idle_timeout`.
 
 **Power loss.** The built-in server forces every write to disk before it confirms it (`sync_interval: always` in NATS terms). A field box loses power without warning, and with the NATS default a power cut can lose confirmed writes and leave the graph wrong with no sign. The price is slower writes, most of all on SD cards. On your own server, set this and `max_pending: 536870912` yourself; SemEngine's [power-loss page](https://github.com/C360Studio/semengine/blob/v0.1.0-beta.3/docs/power-loss.md) explains both.
 

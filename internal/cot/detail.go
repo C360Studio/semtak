@@ -3,6 +3,8 @@ package cot
 import (
 	"bytes"
 	"encoding/xml"
+	"io"
+	"strings"
 )
 
 // Contact is the detail's contact element. TAK Server takes an event with a uid,
@@ -126,4 +128,61 @@ func (e Event) Dests() []Dest {
 		}
 	}
 	return out
+}
+
+// WithoutMarti returns the event with every marti element that Dests reads
+// removed from Detail. All other bytes stay as they are, except that one space
+// stands where a removal would otherwise join the text around it into "]]>",
+// which makes some receivers close their connection. A hand-built detail that
+// cannot be read is returned unchanged.
+func (e Event) WithoutMarti() Event {
+	var open bytes.Buffer
+	open.WriteString("<event")
+	writeAttrs(&open, e.Attrs)
+	open.WriteString(">")
+	doc := open.String() + e.Detail + endTag
+
+	var (
+		dec   = xml.NewDecoder(strings.NewReader(doc))
+		marti xml.Name // in the detail's own namespace
+		kept  = make([]byte, 0, len(e.Detail))
+		next  = open.Len() // the first byte neither kept nor removed
+		start int
+	)
+	keep := func(text string) {
+		// Three bytes among these four always span the cut.
+		if strings.Contains(string(kept[max(0, len(kept)-2):])+text[:min(2, len(text))], "]]>") {
+			kept = append(kept, ' ')
+		}
+		kept = append(kept, text...)
+	}
+	for depth := 0; ; {
+		at := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return e
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 2 {
+				marti = xml.Name{Space: t.Name.Space, Local: "marti"}
+			}
+			if depth == 3 && t.Name == marti {
+				start = at
+			}
+		case xml.EndElement:
+			if depth == 3 && t.Name == marti {
+				keep(doc[next:start])
+				next = int(dec.InputOffset())
+			}
+			depth--
+		}
+	}
+	keep(doc[next : len(doc)-len(endTag)])
+	e.Detail = string(kept)
+	return e
 }
