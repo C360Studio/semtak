@@ -2,7 +2,7 @@
 
 ### Requirement: Mutual TLS admission
 
-The server SHALL listen for TAK clients with TLS 1.2 or later, on port 8089 by default, and SHALL admit only a client whose certificate verifies against the authority for client use. It SHALL take the certificate's common name as the client's identity, and SHALL refuse a certificate without one. A refusal SHALL be logged with its reason.
+The server SHALL listen for TAK clients with TLS 1.2 or later, on port 8089 by default, and SHALL admit only a client whose certificate verifies against the authority for client use and is recorded there as not cancelled. It SHALL take the certificate's common name as the client's identity. It SHALL refuse when it cannot read the record. A refusal SHALL be logged with its reason.
 
 #### Scenario: Client with ATAK's cipher suites
 
@@ -15,6 +15,34 @@ The server SHALL listen for TAK clients with TLS 1.2 or later, on port 8089 by d
 - **GIVEN** a client with no certificate, and one whose certificate is from another authority with the same names
 - **WHEN** each connects
 - **THEN** both are refused and nothing they send is routed
+
+#### Scenario: Cancelled certificate
+
+- **GIVEN** a client whose certificate has been cancelled while the server runs
+- **WHEN** it connects, with a new session or by resuming an earlier one
+- **THEN** it is refused
+
+#### Scenario: Certificate without a readable record
+
+- **GIVEN** a certificate signed by the authority whose record is missing or cannot be read
+- **WHEN** a client connects with it
+- **THEN** it is refused and the log gives the reason
+
+### Requirement: Cancellation of connected clients
+
+The server SHALL start a check of every open connection's certificate every 10 seconds, or as soon as a longer one ends, without a restart, and SHALL close a connection whose certificate is cancelled. When it cannot tell, it SHALL keep the connection, log the fault and check again.
+
+#### Scenario: Cancel while connected
+
+- **GIVEN** two connected clients with different certificates
+- **WHEN** one certificate is cancelled
+- **THEN** the next check closes that client's connection, even if it has stopped reading, and the other stays connected
+
+#### Scenario: Record unreadable while connected
+
+- **GIVEN** a connected client whose record cannot be read
+- **WHEN** the check runs
+- **THEN** the client stays connected and the fault is logged
 
 ### Requirement: Event intake
 
