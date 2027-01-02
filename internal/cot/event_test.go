@@ -340,6 +340,7 @@ func unknownAttrs(t *testing.T, doc []byte) [2][]xml.Attr {
 type element struct {
 	XMLName  xml.Name
 	Attrs    []xml.Attr `xml:",any,attr"`
+	Text     string     `xml:",chardata"`
 	Children []element  `xml:",any"`
 }
 
@@ -412,6 +413,7 @@ func checkRoundTrip(t *testing.T, doc []byte) string {
 		return "refused"
 	}
 	checkAccessors(t, doc, e)
+	checkWithoutMarti(t, e)
 	out, err := e.Marshal()
 	if errors.Is(err, ErrTooLarge) {
 		// Escaping makes a byte at most five, so a small input cannot get here.
@@ -467,6 +469,11 @@ var parseSeeds = []string{
 	`<event ` + attrs + `>` + point + `<detail/><detail/></event>`,
 	`<event ` + attrs + `>` + point + `<detail><a b="1" b="2"/></detail></event>`,
 	`<event ` + attrs + `>` + point + `<detail><![CDATA[</event>]]></detail></event>`,
+	`<event ` + attrs + `>` + point + `<detail>]<marti/>]<marti><dest uid="U"/></marti>><a>t</a></detail></event>`,
+	`<event ` + attrs + `>` + point + `<detail>]<marti/>x</detail></event>`,
+	"<event " + attrs + ">" + point + "<detail>\r<marti/>\n</detail></event>",
+	"<event " + attrs + ">" + point + "<detail><!--a\x00b--></detail></event>",
+	"<event " + attrs + ">" + point + "<detail><?p a\x00b?><marti/></detail></event>",
 	`<event ` + attrs + `>` + point + `<detail>` + strings.Repeat("x", 65536) + `</detail></event>`,
 }
 

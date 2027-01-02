@@ -133,7 +133,10 @@ func unstarted(t *testing.T, config string) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.route = func(from *Client, e cot.Event) { h.events <- routed{from, e.UID} }
+	l.route = func(from *Client, e cot.Event) error {
+		h.events <- routed{from, e.UID}
+		return nil
+	}
 	h.listener = l
 	return h
 }

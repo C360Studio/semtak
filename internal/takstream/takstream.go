@@ -58,10 +58,11 @@ type listener struct {
 	ports     []component.Port
 
 	// route is given each event in the order its client sent them. It must not
-	// wait for another client.
-	route func(from *Client, e cot.Event)
-	check func(*x509.Certificate) error
-	tls   *tls.Config
+	// wait for another client. An error means the event was dropped as bad.
+	route  func(from *Client, e cot.Event) error
+	router *router
+	check  func(*x509.Certificate) error
+	tls    *tls.Config
 
 	checkPeriod time.Duration
 
@@ -89,12 +90,13 @@ func newListener(raw json.RawMessage, log *slog.Logger) (*listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	router := newRouter()
 	return &listener{
-		set:   set,
-		log:   log,
-		ports: []component.Port{port},
-		// shortcut: every event is discarded, replace with message routing (#11)
-		route:       func(*Client, cot.Event) {},
+		set:         set,
+		log:         log,
+		ports:       []component.Port{port},
+		route:       router.route,
+		router:      router,
 		check:       func(cert *x509.Certificate) error { return ca.CheckClient(set.CADir, cert) },
 		checkPeriod: checkPeriod,
 		conns:       map[net.Conn]*Client{},
@@ -239,10 +241,12 @@ func (l *listener) converse(conn net.Conn, client *Client) {
 	l.conns[client.raw] = client
 	l.mu.Unlock()
 
+	l.router.join(client)
 	gone := make(chan struct{})
 	var writer sync.WaitGroup
 	writer.Go(func() { write(conn, client, gone) })
 	events, bad, err := l.read(conn, client)
+	l.router.leave(client)
 	_ = client.raw.Close()
 	close(gone)
 	writer.Wait()
@@ -273,6 +277,9 @@ func (l *listener) read(conn net.Conn, client *Client) (events, bad int, err err
 		if err == nil {
 			event, err = cot.Parse(doc)
 		}
+		if err == nil {
+			err = l.route(client, event)
+		}
 		if err != nil {
 			l.lifecycle.CountError()
 			if bad++; bad == 1 {
@@ -281,7 +288,6 @@ func (l *listener) read(conn net.Conn, client *Client) (events, bad int, err err
 			continue
 		}
 		events++
-		l.route(client, event)
 	}
 }
 

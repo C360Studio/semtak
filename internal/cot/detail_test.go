@@ -1,7 +1,11 @@
 package cot
 
 import (
+	"bytes"
+	"encoding/xml"
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,5 +174,186 @@ func TestDetailAccessIgnoresExtensionNames(t *testing.T) {
 	}
 	if got := e.Dests(); !reflect.DeepEqual(got, []Dest{{}}) {
 		t.Errorf("extension attribute only: %+v", got)
+	}
+}
+
+// The outputs are written out by hand.
+//
+// spec: message-routing / Forwarded content
+func TestWithoutMarti(t *testing.T) {
+	const plain = `>` + point
+	const aliased = ` xmlns="urn:cot" xmlns:c="urn:cot" xmlns:x="urn:x">` + point
+	for name, c := range map[string]struct{ start, detail, want string }{
+		"no detail":            {plain, ``, ``},
+		"none":                 {plain, oddDetail, oddDetail},
+		"alone":                {plain, `<detail><marti><dest uid="U"/></marti></detail>`, `<detail></detail>`},
+		"self-closed":          {plain, `<detail><marti/></detail>`, `<detail></detail>`},
+		"first":                {plain, `<detail k='1'><marti ></marti ><a  b='1' /></detail>`, `<detail k='1'><a  b='1' /></detail>`},
+		"last":                 {plain, "<detail>\r\n<a>&#x41;</a>\t<marti/></detail >", "<detail>\r\n<a>&#x41;</a>\t</detail >"},
+		"repeated":             {plain, `<detail><marti/><a/><marti><dest callsign="B"/></marti><!-- c --></detail>`, `<detail><a/><!-- c --></detail>`},
+		"deeper":               {plain, `<detail><a><marti><dest uid="U"/></marti></a></detail>`, `<detail><a><marti><dest uid="U"/></marti></a></detail>`},
+		"marti within marti":   {plain, `<detail><marti><marti/></marti>z</detail>`, `<detail>z</detail>`},
+		"alias of the same":    {aliased, `<detail><c:marti/><a/></detail>`, `<detail><a/></detail>`},
+		"another namespace":    {aliased, `<detail><x:marti/><marti xmlns="urn:x"/><marti/></detail>`, `<detail><x:marti/><marti xmlns="urn:x"/></detail>`},
+		"harmless bracket":     {plain, `<detail>]<marti/>x</detail>`, `<detail>]x</detail>`},
+		"harmless brackets":    {plain, `<detail>]]<marti/>x></detail>`, `<detail>]]x></detail>`},
+		"brackets at the end":  {plain, `<detail>]]<marti/></detail>`, `<detail>]]</detail>`},
+		"one bracket only":     {plain, `<detail>]<marti/>></detail>`, `<detail>]></detail>`},
+		"split before >":       {plain, `<detail>]]<marti/>></detail>`, `<detail>]] ></detail>`},
+		"split between ]":      {plain, `<detail>]<marti/>]></detail>`, `<detail>] ]></detail>`},
+		"two together":         {plain, `<detail>]]<marti/><marti/>></detail>`, `<detail>]] ></detail>`},
+		"two cuts":             {plain, `<detail>]<marti/>]<marti/>></detail>`, `<detail>]] ></detail>`},
+		"between CR and LF":    {plain, "<detail>\r<marti/>\n</detail>", "<detail>\r\n</detail>"},
+		"two in a CRLF":        {plain, "<detail>\r<marti/><marti/>\n</detail>", "<detail>\r\n</detail>"},
+		"]]> inside a comment": {plain, "<detail><!--\x00]]>--><marti/></detail>", "<detail><!--\x00]]>--></detail>"},
+		"CDATA before the cut": {plain, `<detail><![CDATA[]]]]><marti/>></detail>`, `<detail><![CDATA[]]]]>></detail>`},
+	} {
+		got := parsed(t, c.start+c.detail).WithoutMarti()
+		if got.Detail != c.want {
+			t.Errorf("%s: %q, want %q", name, got.Detail, c.want)
+		}
+		checkWithoutMarti(t, parsed(t, c.start+c.detail))
+	}
+	if e := (Event{Detail: `<detail><marti/><a>`}); !reflect.DeepEqual(e.WithoutMarti(), e) {
+		t.Errorf("a broken detail became %q", e.WithoutMarti().Detail)
+	}
+}
+
+// cutByHand is the reference for WithoutMarti: the raw detail without its marti
+// elements, then one space at the last cut inside each "]]>". The cuts are kept
+// as offsets, because no byte is free to mark them: Go's decoder accepts even a
+// NUL inside a comment.
+func cutByHand(t *testing.T, e Event) (want string, martis, spaces int) {
+	t.Helper()
+	if e.Detail == "" {
+		return "", 0, 0
+	}
+	var open bytes.Buffer
+	open.WriteString("<event")
+	writeAttrs(&open, e.Attrs)
+	open.WriteString(">")
+	doc := open.String() + e.Detail
+	dec := xml.NewDecoder(strings.NewReader(doc))
+	var detail xml.Name
+	for detail.Local == "" {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if el, ok := tok.(xml.StartElement); ok && el.Name.Local != "event" {
+			detail = el.Name
+		}
+	}
+	from := open.Len()
+	var cuts []int // in want
+	for {
+		at := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ended := tok.(xml.EndElement); ended {
+			break
+		}
+		if el, ok := tok.(xml.StartElement); ok {
+			if err := dec.Skip(); err != nil {
+				t.Fatal(err)
+			}
+			if el.Name == (xml.Name{Space: detail.Space, Local: "marti"}) {
+				want += doc[from:at]
+				cuts = append(cuts, len(want))
+				from = int(dec.InputOffset())
+			}
+		}
+	}
+	want += doc[from:]
+	for i := len(want) - 3; i >= 0; i-- { // backwards, so that the offsets before i stay right
+		if want[i:i+3] != "]]>" {
+			continue
+		}
+		for _, cut := range slices.Backward(cuts) {
+			if i < cut && cut < i+3 {
+				want = want[:cut] + " " + want[cut:]
+				spaces++
+				break
+			}
+		}
+	}
+	return want, len(cuts), spaces
+}
+
+// children returns the detail's children apart from marti, and false for an
+// event too large to write, whose detail is not read back.
+func children(t *testing.T, e Event) (others []element, ok bool) {
+	t.Helper()
+	doc, err := Event{Attrs: e.Attrs, Detail: e.Detail}.Marshal()
+	if err != nil {
+		return nil, false
+	}
+	var root element
+	if err := xml.Unmarshal(doc, &root); err != nil {
+		t.Fatalf("%v: %q", err, e.Detail)
+	}
+	for _, d := range root.Children {
+		if d.XMLName.Local != "detail" {
+			continue
+		}
+		for _, c := range d.Children {
+			if c.XMLName != (xml.Name{Space: d.XMLName.Space, Local: "marti"}) {
+				others = append(others, c)
+			}
+		}
+	}
+	return others, true
+}
+
+// checkWithoutMarti holds the removal law for one parsed event and says what
+// happened to its detail. The detail's own text is compared as raw bytes:
+// decoded, "\r" and "\n" are two line ends and "\r\n" is one.
+func checkWithoutMarti(t *testing.T, e Event) string {
+	t.Helper()
+	got := e.WithoutMarti()
+	want, martis, spaces := cutByHand(t, e)
+	if got.Detail != want {
+		t.Errorf("%q became %q, want %q", e.Detail, got.Detail, want)
+	}
+	if dests := got.Dests(); len(dests) != 0 {
+		t.Errorf("still addressed to %+v: %q", dests, got.Detail)
+	}
+	before, ok := children(t, e)
+	after, alsoOK := children(t, got)
+	if ok && alsoOK && !reflect.DeepEqual(before, after) {
+		t.Errorf("other children %+v, want %+v", after, before)
+	}
+	got.UID = "U" // keeps every size but the detail's small
+	out, err := got.Marshal()
+	if errors.Is(err, ErrTooLarge) {
+		return "oversized"
+	}
+	again, err := Parse(out)
+	if err != nil || !reflect.DeepEqual(again, got) {
+		t.Errorf("%v: written %+v, read back %+v", err, got, again)
+	}
+	switch {
+	case spaces > 0:
+		return "spaced"
+	case martis > 0:
+		return "removed"
+	}
+	return "unchanged"
+}
+
+// spec: message-routing / Forwarded content
+func TestWithoutMartiSeedsReachEveryBranch(t *testing.T) {
+	seen := map[string]bool{}
+	for _, s := range parseSeeds {
+		if e, err := Parse([]byte(s)); err == nil {
+			seen[checkWithoutMarti(t, e)] = true
+		}
+	}
+	for _, want := range []string{"unchanged", "removed", "spaced", "oversized"} {
+		if !seen[want] {
+			t.Errorf("no seed is %s", want)
+		}
 	}
 }
