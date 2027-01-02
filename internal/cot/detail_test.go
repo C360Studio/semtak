@@ -5,7 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"reflect"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -205,6 +205,7 @@ func TestWithoutMarti(t *testing.T) {
 		"two cuts":             {plain, `<detail>]<marti/>]<marti/>></detail>`, `<detail>]] ></detail>`},
 		"between CR and LF":    {plain, "<detail>\r<marti/>\n</detail>", "<detail>\r\n</detail>"},
 		"two in a CRLF":        {plain, "<detail>\r<marti/><marti/>\n</detail>", "<detail>\r\n</detail>"},
+		"]]> inside a comment": {plain, "<detail><!--\x00]]>--><marti/></detail>", "<detail><!--\x00]]>--></detail>"},
 		"CDATA before the cut": {plain, `<detail><![CDATA[]]]]><marti/>></detail>`, `<detail><![CDATA[]]]]>></detail>`},
 	} {
 		got := parsed(t, c.start+c.detail).WithoutMarti()
@@ -218,12 +219,10 @@ func TestWithoutMarti(t *testing.T) {
 	}
 }
 
-// joined finds the text "]]>" with any number of cuts inside it, each a NUL,
-// which no XML document contains.
-var joined = regexp.MustCompile("\\](\x00*)\\](\x00*)>")
-
-// cutByHand is the reference for WithoutMarti: the raw detail with a NUL in place
-// of each marti, then one space at the last NUL inside each "]]>", then no NULs.
+// cutByHand is the reference for WithoutMarti: the raw detail without its marti
+// elements, then one space at the last cut inside each "]]>". The cuts are kept
+// as offsets, because no byte is free to mark them: Go's decoder accepts even a
+// NUL inside a comment.
 func cutByHand(t *testing.T, e Event) (want string, martis, spaces int) {
 	t.Helper()
 	if e.Detail == "" {
@@ -246,6 +245,7 @@ func cutByHand(t *testing.T, e Event) (want string, martis, spaces int) {
 		}
 	}
 	from := open.Len()
+	var cuts []int // in want
 	for {
 		at := int(dec.InputOffset())
 		tok, err := dec.Token()
@@ -260,21 +260,26 @@ func cutByHand(t *testing.T, e Event) (want string, martis, spaces int) {
 				t.Fatal(err)
 			}
 			if el.Name == (xml.Name{Space: detail.Space, Local: "marti"}) {
-				want += doc[from:at] + "\x00"
+				want += doc[from:at]
+				cuts = append(cuts, len(want))
 				from = int(dec.InputOffset())
-				martis++
 			}
 		}
 	}
-	want = joined.ReplaceAllStringFunc(want+doc[from:], func(s string) string {
-		last := strings.LastIndexByte(s, 0)
-		if last < 0 {
-			return s
+	want += doc[from:]
+	for i := len(want) - 3; i >= 0; i-- { // backwards, so that the offsets before i stay right
+		if want[i:i+3] != "]]>" {
+			continue
 		}
-		spaces++
-		return s[:last] + " " + s[last+1:]
-	})
-	return strings.ReplaceAll(want, "\x00", ""), martis, spaces
+		for _, cut := range slices.Backward(cuts) {
+			if i < cut && cut < i+3 {
+				want = want[:cut] + " " + want[cut:]
+				spaces++
+				break
+			}
+		}
+	}
+	return want, len(cuts), spaces
 }
 
 // children returns the detail's children apart from marti, and false for an
