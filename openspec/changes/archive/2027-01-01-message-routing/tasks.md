@@ -14,6 +14,11 @@ Touches no path `scripts/gate-files.sh` matches.
 - [x] 2.5 `README.md` *Status* and the `AGENTS.md` status line (premise: `README.md:9` and `AGENTS.md:9` say nothing is routed and that ATAK reconnects in a loop). Accept: both say what works, what #12 still adds, and how names, same names and failed chat behave; `task ateam:doctor` green.
 - [x] 2.6 `task verify` green on a clean tree; `ateam mutate` results recorded on the pull request.
 
+## 2b. Review rounds
+
+- [x] 2.7 Round 1: all clients join before any sender starts in the concurrent test, and the removal law compares raw bytes, with CRLF cases.
+- [x] 2.8 Round 2: the removal law's reference keeps its cuts as offsets, with seeds holding a NUL in a comment and in a processing instruction.
+
 ## 3. Close
 
-- [ ] 3.1 After the approving review record, archive this change in a document-only commit with its specs synced, and hand off `holding`.
+- [x] 3.1 After the approving review record, archive this change in a document-only commit with its specs synced, and hand off `holding`.
